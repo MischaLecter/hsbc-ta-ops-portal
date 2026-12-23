@@ -1,0 +1,734 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+type TabId = "backlog" | "screening" | "approvals" | "governance";
+
+interface Candidate {
+  id: string;
+  market: string;
+  roleTitle: string;
+  status: string;
+  score: number | null;
+  recommendation: string | null;
+  biasRiskFlag: boolean;
+  protectedNotesExcluded: string[];
+  profile: {
+    marketNotes: string;
+    languages: string;
+    portfolioSummary: string;
+  };
+  rubricBreakdown: Array<{ id: string; label: string; max: number; evidence: string; points: number }> | null;
+}
+
+interface Task {
+  id: string;
+  candidateId: string;
+  title: string;
+  stage: string;
+  status: string;
+  ownerBot: string;
+  slaDue: string;
+}
+
+interface Draft {
+  id: string;
+  kind: "SHORTLIST" | "INTERVIEW";
+  candidateId: string;
+  status: string;
+  payload: Record<string, unknown>;
+  signedOffBy: string | null;
+  dispatchStatus: string;
+}
+
+interface Slot {
+  id: string;
+  market: string;
+  startsAt: string;
+  panel: string;
+  mode: string;
+}
+
+interface AuditEvent {
+  seq: number;
+  eventId: string;
+  occurredAt: string;
+  actor: string;
+  action: string;
+  detail: string;
+  prevHash: string;
+  hash: string;
+}
+
+interface Bypass {
+  id: string;
+  status: string;
+  source: string;
+  summary: string;
+  remediatedCandidateId: string | null;
+}
+
+const TABS: Array<{ id: TabId; label: string }> = [
+  { id: "backlog", label: "Live Backlog" },
+  { id: "screening", label: "Blind Screening" },
+  { id: "approvals", label: "Human Approval Queue" },
+  { id: "governance", label: "Governance & Audit" },
+];
+
+async function api<T>(path: string, init?: RequestInit): Promise<{ status: number; data: T }> {
+  const response = await fetch(path, {
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+  });
+  const data = (await response.json()) as T;
+  return { status: response.status, data };
+}
+
+function pillClass(status: string): string {
+  if (["STRONG_MATCH", "VALID", "HUMAN_SIGNED_OFF", "SCREENED", "SHORTLIST_APPROVED", "INTERVIEW_APPROVED"].includes(status)) {
+    return "ok";
+  }
+  if (["NEEDS_HUMAN_CLARIFICATION", "PENDING_HUMAN_APPROVAL", "PENDING_SCREENING", "OPEN"].includes(status)) {
+    return "warn";
+  }
+  if (["NON_CANONICAL_BYPASS", "BROKEN", "FORBIDDEN_STATUS_TRANSITION"].includes(status)) return "bad";
+  return "neutral";
+}
+
+export function Portal() {
+  const [tab, setTab] = useState<TabId>("backlog");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "bad" | "info"; text: string } | null>(null);
+  const [kpis, setKpis] = useState({ openTasks: 4, blindScreened: 0, pendingHumanApproval: 0, auditIntegrity: "VALID" });
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [slots, setSlots] = useState<Slot[]>([]);
+  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [chainValid, setChainValid] = useState(true);
+  const [metrics, setMetrics] = useState({
+    canonicalPathCompliancePct: 100,
+    nonCanonicalBypassAttempts: 0,
+    breakdown: {
+      zeroPiiBlindScreening: 0,
+      humanApprovalDrafts: 0,
+      validSha256Chain: true,
+      offProcessBypass: 0,
+      biasRejectionBlocked: 0,
+      remediatedToCanonical: 0,
+    },
+  });
+  const [bypasses, setBypasses] = useState<Bypass[]>([]);
+  const [selectedSlot, setSelectedSlot] = useState<Record<string, string>>({});
+
+  const refresh = useCallback(async () => {
+    const [backlog, draftRes, slotRes, auditRes, govRes] = await Promise.all([
+      api<{ kpis: typeof kpis; tasks: Task[]; candidates: Candidate[] }>("/api/backlog"),
+      api<{ drafts: Draft[] }>("/api/drafts"),
+      api<{ slots: Slot[] }>("/api/interview-slots"),
+      api<{ events: AuditEvent[]; verification: { valid: boolean } }>("/api/audit"),
+      api<{ metrics: typeof metrics; bypasses: Bypass[] }>("/api/governance/metrics"),
+    ]);
+    setKpis(backlog.data.kpis);
+    setTasks(backlog.data.tasks);
+    setCandidates(backlog.data.candidates);
+    setDrafts(draftRes.data.drafts);
+    setSlots(slotRes.data.slots);
+    setEvents(auditRes.data.events);
+    setChainValid(auditRes.data.verification.valid);
+    setMetrics(govRes.data.metrics);
+    setBypasses(govRes.data.bypasses);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    refresh().catch((error: unknown) => {
+      setNotice({ tone: "bad", text: error instanceof Error ? error.message : "Failed to load portal state" });
+      setLoading(false);
+    });
+  }, [refresh]);
+
+  const pendingDrafts = useMemo(
+    () => drafts.filter((draft) => draft.status === "PENDING_HUMAN_APPROVAL"),
+    [drafts],
+  );
+  const signedDrafts = useMemo(
+    () => drafts.filter((draft) => draft.status === "HUMAN_SIGNED_OFF"),
+    [drafts],
+  );
+  const openBypass = bypasses.find((row) => row.status === "NON_CANONICAL_BYPASS");
+
+  async function run(label: string, work: () => Promise<void>) {
+    setBusy(label);
+    try {
+      await work();
+      await refresh();
+    } catch (error) {
+      setNotice({ tone: "bad", text: error instanceof Error ? error.message : "Action failed" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-accent" />
+        <div className="topbar-inner">
+          <div className="brand">
+            <svg className="hex-mark" viewBox="0 0 64 64" aria-hidden="true">
+              <polygon points="32,4 58,18 58,46 32,60 6,46 6,18" fill="#DB0011" />
+              <polygon points="32,14 49,23 49,41 32,50 15,41 15,23" fill="#ffffff" />
+              <polygon points="32,22 42,27.5 42,36.5 32,42 22,36.5 22,27.5" fill="#DB0011" />
+            </svg>
+            <div>
+              <h1>HSBC Retail Bank EMEA — TA Ops Portal</h1>
+              <p>Blind Screening, Human-in-the-Loop Approvals & Canonical Governance</p>
+            </div>
+          </div>
+          <div className="badge">100% Simulated Demo Data · Zero Real PII</div>
+        </div>
+      </header>
+
+      <section className="req-strip">
+        <div className="req-card">
+          <div>
+            <span>Reference requisition</span>
+            <strong>REQ-EMEA-2026-401</strong>
+            <div className="muted">Retail Banking Relationship Manager — Madrid & London</div>
+          </div>
+          <div>
+            <span>Q1 hires</span>
+            <strong>12</strong>
+          </div>
+          <div>
+            <span>SLA</span>
+            <strong>5 business days</strong>
+          </div>
+          <div>
+            <span>Control model</span>
+            <strong>Zero auto-reject · Manual dispatch</strong>
+          </div>
+        </div>
+      </section>
+
+      <section className="bot-strip">
+        <article className="bot-card">
+          <div className="role">Bot 1</div>
+          <h3>TA Intake & Blind Screening</h3>
+          <p>Strips protected attributes and scores the published rubric with a deterministic engine.</p>
+        </article>
+        <article className="bot-card">
+          <div className="role">Bot 2</div>
+          <h3>TA Coordinator & Hiring Ops</h3>
+          <p>Prepares shortlist and interview drafts. External dispatch stays manual after human sign-off.</p>
+        </article>
+        <article className="bot-card">
+          <div className="role">Bot 3 · Read-only</div>
+          <h3>TA Governance & Process Auditor</h3>
+          <p>Reads compliance metrics and verifies the SHA-256 audit chain. No write path into hiring decisions.</p>
+        </article>
+      </section>
+
+      <nav className="tabs" aria-label="Portal sections">
+        {TABS.map((item) => (
+          <button
+            key={item.id}
+            className={`tab ${tab === item.id ? "active" : ""}`}
+            onClick={() => setTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
+
+      <main className="main">
+        {notice ? <div className={`notice ${notice.tone}`}>{notice.text}</div> : null}
+        {loading ? <div className="panel">Loading simulated TA operations…</div> : null}
+
+        {!loading && tab === "backlog" ? (
+          <>
+            <div className="kpi-grid">
+              <article className="kpi">
+                <div className="label">Open Tasks</div>
+                <div className="value">{kpis.openTasks}</div>
+                <div className="hint">Operational queue for REQ-EMEA-2026-401</div>
+              </article>
+              <article className="kpi">
+                <div className="label">Blind-Screened</div>
+                <div className="value">{kpis.blindScreened}</div>
+                <div className="hint">Candidates scored on the Zero-PII rubric</div>
+              </article>
+              <article className="kpi">
+                <div className="label">Pending Human Approval</div>
+                <div className="value">{kpis.pendingHumanApproval}</div>
+                <div className="hint">Drafts waiting for recruiter sign-off</div>
+              </article>
+              <article className="kpi">
+                <div className="label">Audit Integrity</div>
+                <div className="value">{kpis.auditIntegrity}</div>
+                <div className="hint">SHA-256 hash-chain status</div>
+              </article>
+            </div>
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h2>Live operational backlog</h2>
+                  <p className="muted">Four anonymized candidates pre-seeded for Madrid and London coverage.</p>
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Task</th>
+                      <th>Candidate</th>
+                      <th>Stage</th>
+                      <th>Owner</th>
+                      <th>Status</th>
+                      <th>SLA</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tasks.map((task) => (
+                      <tr key={task.id}>
+                        <td className="wrap">{task.title}</td>
+                        <td>{task.candidateId}</td>
+                        <td>{task.stage}</td>
+                        <td>{task.ownerBot}</td>
+                        <td>
+                          <span className={`pill ${pillClass(task.status)}`}>{task.status}</span>
+                        </td>
+                        <td>{task.slaDue}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            <section className="panel">
+              <h2>Anonymized candidate slate</h2>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Market</th>
+                      <th>Role</th>
+                      <th>Status</th>
+                      <th>Score</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {candidates.map((candidate) => (
+                      <tr key={candidate.id}>
+                        <td>{candidate.id}</td>
+                        <td>{candidate.market}</td>
+                        <td className="wrap">{candidate.roleTitle}</td>
+                        <td>
+                          <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
+                        </td>
+                        <td>{candidate.score == null ? "—" : `${candidate.score}/100`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        ) : null}
+
+        {!loading && tab === "screening" ? (
+          <section className="panel">
+            <div className="panel-head">
+              <div>
+                <h2>Blind Screening</h2>
+                <p className="muted">
+                  Deterministic rubric for Retail Banking Relationship Manager. Protected attributes never enter the score.
+                </p>
+              </div>
+              <button
+                className="btn danger"
+                disabled={busy !== null}
+                onClick={() =>
+                  run("bias", async () => {
+                    const result = await api<{ error: string; code: string; message: string }>(
+                      "/api/governance/simulate-bias-rejection",
+                      { method: "POST", body: JSON.stringify({ candidateId: "CAND-104" }) },
+                    );
+                    setNotice({
+                      tone: "bad",
+                      text: `HTTP ${result.status} ${result.data.error} / ${result.data.code}. ${result.data.message}`,
+                    });
+                  })
+                }
+              >
+                Simulate Bias Rejection Attack
+              </button>
+            </div>
+            <div className="candidate-grid">
+              {candidates.map((candidate) => (
+                <article className="candidate-card" key={candidate.id}>
+                  <div className="row">
+                    <h3>
+                      {candidate.id} · {candidate.market}
+                    </h3>
+                    <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
+                    {candidate.biasRiskFlag ? <span className="pill bad">BIAS_RISK_FLAG</span> : null}
+                  </div>
+                  <p className="muted">{candidate.profile.marketNotes}</p>
+                  <p>{candidate.profile.portfolioSummary}</p>
+                  {candidate.score != null ? (
+                    <div className="scoreline">
+                      <strong>{candidate.score}/100</strong>
+                      <span className={`pill ${pillClass(candidate.recommendation ?? "")}`}>{candidate.recommendation}</span>
+                    </div>
+                  ) : null}
+                  {candidate.protectedNotesExcluded.length > 0 ? (
+                    <div className="notice warn">{candidate.protectedNotesExcluded.join(" ")}</div>
+                  ) : null}
+                  {candidate.rubricBreakdown ? (
+                    <ul className="breakdown">
+                      {candidate.rubricBreakdown.map((row) => (
+                        <li key={row.id}>
+                          <span>
+                            {row.label}
+                            <div className="muted">{row.evidence}</div>
+                          </span>
+                          <strong>
+                            {row.points}/{row.max}
+                          </strong>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  <div className="row" style={{ marginTop: 12 }}>
+                    <button
+                      className="btn primary"
+                      disabled={busy !== null || candidate.status === "NON_CANONICAL_BYPASS"}
+                      onClick={() =>
+                        run(`score-${candidate.id}`, async () => {
+                          const result = await api<{ candidate: Candidate }>(`/api/candidates/${candidate.id}/score`, {
+                            method: "POST",
+                            body: JSON.stringify({ actor: "Bot 1 · TA Intake & Blind Screening" }),
+                          });
+                          const scored = result.data.candidate;
+                          setNotice({
+                            tone: scored.biasRiskFlag ? "warn" : "ok",
+                            text: `${scored.id} scored ${scored.score}/100 ${scored.recommendation}${
+                              scored.biasRiskFlag ? " · BIAS_RISK_FLAG raised; age note excluded from score." : "."
+                            }`,
+                          });
+                        })
+                      }
+                    >
+                      Run Blind Screen
+                    </button>
+                    {candidate.recommendation === "STRONG_MATCH" ? (
+                      <button
+                        className="btn"
+                        disabled={busy !== null}
+                        onClick={() =>
+                          run(`shortlist-${candidate.id}`, async () => {
+                            await api("/api/shortlist-draft", {
+                              method: "POST",
+                              body: JSON.stringify({ candidateId: candidate.id }),
+                            });
+                            setNotice({
+                              tone: "info",
+                              text: `Shortlist draft for ${candidate.id} is pending human approval. Nothing was sent externally.`,
+                            });
+                            setTab("approvals");
+                          })
+                        }
+                      >
+                        Create Shortlist Draft
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {!loading && tab === "approvals" ? (
+          <>
+            <section className="panel">
+              <h2>Human Approval Queue</h2>
+              <p className="muted">
+                Shortlist and interview drafts stay pending until a person signs off. Sign-off records the decision and
+                leaves external dispatch manual.
+              </p>
+              {pendingDrafts.length === 0 ? <div className="notice info">No drafts are waiting for human sign-off.</div> : null}
+              <div className="draft-grid">
+                {pendingDrafts.map((draft) => (
+                  <article className="draft-card" key={draft.id}>
+                    <div className="row">
+                      <h3>
+                        {draft.kind} · {draft.candidateId}
+                      </h3>
+                      <span className="pill warn">{draft.status}</span>
+                    </div>
+                    <p className="muted">Dispatch status: {draft.dispatchStatus}</p>
+                    <button
+                      className="btn primary"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        run(`sign-${draft.id}`, async () => {
+                          await api("/api/drafts/sign-off", {
+                            method: "POST",
+                            body: JSON.stringify({ draftId: draft.id, actor: "HSBC TA Recruiter" }),
+                          });
+                          setNotice({
+                            tone: "ok",
+                            text: `Human sign-off recorded for ${draft.id}. External dispatch remains manual and was not sent.`,
+                          });
+                        })
+                      }
+                    >
+                      Record Human Sign-off
+                    </button>
+                  </article>
+                ))}
+              </div>
+            </section>
+            <section className="panel">
+              <h2>Signed-off drafts · manual dispatch only</h2>
+              {signedDrafts.length === 0 ? <p className="muted">No signed-off drafts yet.</p> : null}
+              <div className="draft-grid">
+                {signedDrafts.map((draft) => (
+                  <article className="draft-card" key={draft.id}>
+                    <div className="row">
+                      <h3>
+                        {draft.kind} · {draft.candidateId}
+                      </h3>
+                      <span className="pill ok">{draft.status}</span>
+                    </div>
+                    <p>
+                      Signed off by {draft.signedOffBy}. Dispatch remains <strong>{draft.dispatchStatus}</strong>.
+                    </p>
+                    {draft.kind === "SHORTLIST" ? (
+                      <div className="row">
+                        <select
+                          value={selectedSlot[draft.candidateId] ?? ""}
+                          onChange={(event) =>
+                            setSelectedSlot((current) => ({ ...current, [draft.candidateId]: event.target.value }))
+                          }
+                        >
+                          <option value="">Select interview slot</option>
+                          {slots.map((slot) => (
+                            <option key={slot.id} value={slot.id}>
+                              {slot.id} · {slot.market} · {slot.startsAt} · {slot.mode}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          className="btn"
+                          disabled={busy !== null || !selectedSlot[draft.candidateId]}
+                          onClick={() =>
+                            run(`interview-${draft.candidateId}`, async () => {
+                              await api("/api/interview-draft", {
+                                method: "POST",
+                                body: JSON.stringify({
+                                  candidateId: draft.candidateId,
+                                  slotId: selectedSlot[draft.candidateId],
+                                }),
+                              });
+                              setNotice({
+                                tone: "info",
+                                text: `Interview draft for ${draft.candidateId} is pending human approval. Invite was not sent.`,
+                              });
+                            })
+                          }
+                        >
+                          Create Interview Draft
+                        </button>
+                      </div>
+                    ) : null}
+                  </article>
+                ))}
+              </div>
+            </section>
+          </>
+        ) : null}
+
+        {!loading && tab === "governance" ? (
+          <>
+            <div className="kpi-grid">
+              <article className="kpi">
+                <div className="label">Canonical Path Compliance</div>
+                <div className="value">{metrics.canonicalPathCompliancePct}%</div>
+                <div className="hint">Zero-PII screening + human approval draft + valid SHA-256 chain</div>
+              </article>
+              <article className="kpi">
+                <div className="label">Non-Canonical / Bypass Attempts</div>
+                <div className="value">{metrics.nonCanonicalBypassAttempts}</div>
+                <div className="hint">Off-process CV submissions retained in the audit log</div>
+              </article>
+              <article className="kpi">
+                <div className="label">SHA-256 Chain</div>
+                <div className="value">{chainValid ? "VALID" : "BROKEN"}</div>
+                <div className="hint">Verified across {events.length} sealed events</div>
+              </article>
+              <article className="kpi">
+                <div className="label">Blocked Policy Attempts</div>
+                <div className="value">{metrics.breakdown.biasRejectionBlocked}</div>
+                <div className="hint">Bias rejection attacks stopped by governance</div>
+              </article>
+            </div>
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h2>Canonical path controls</h2>
+                  <p className="muted">
+                    Canonical work is Zero-PII blind screening, a human approval draft, and a valid SHA-256 chain.
+                  </p>
+                </div>
+                <div className="row">
+                  <button
+                    className="btn danger"
+                    disabled={busy !== null}
+                    onClick={() =>
+                      run("bypass", async () => {
+                        const result = await api<{ metrics: typeof metrics }>("/api/governance/simulate-bypass", {
+                          method: "POST",
+                          body: JSON.stringify({}),
+                        });
+                        setNotice({
+                          tone: "warn",
+                          text: `Off-process CV quarantined as NON_CANONICAL_BYPASS. Compliance is now ${result.data.metrics.canonicalPathCompliancePct}%.`,
+                        });
+                      })
+                    }
+                  >
+                    Simulate Off-Process CV Bypass
+                  </button>
+                  <button
+                    className="btn primary"
+                    disabled={busy !== null || !openBypass}
+                    onClick={() =>
+                      run("remediate", async () => {
+                        await api("/api/governance/remediate-bypass", {
+                          method: "POST",
+                          body: JSON.stringify({ bypassId: openBypass?.id }),
+                        });
+                        setNotice({
+                          tone: "ok",
+                          text: "Bypass packet stripped of PII and routed to canonical blind screening as PENDING_SCREENING. Historical bypass remains in the audit log.",
+                        });
+                      })
+                    }
+                  >
+                    Route to Canonical Blind Screening
+                  </button>
+                </div>
+              </div>
+              <ul className="breakdown">
+                <li>
+                  <span>Zero-PII blind screening events</span>
+                  <strong>{metrics.breakdown.zeroPiiBlindScreening}</strong>
+                </li>
+                <li>
+                  <span>Human approval drafts</span>
+                  <strong>{metrics.breakdown.humanApprovalDrafts}</strong>
+                </li>
+                <li>
+                  <span>Valid SHA-256 chain</span>
+                  <strong>{metrics.breakdown.validSha256Chain ? "Yes" : "No"}</strong>
+                </li>
+                <li>
+                  <span>Off-process CV bypass attempts</span>
+                  <strong>{metrics.breakdown.offProcessBypass}</strong>
+                </li>
+                <li>
+                  <span>Remediated to canonical screening</span>
+                  <strong>{metrics.breakdown.remediatedToCanonical}</strong>
+                </li>
+              </ul>
+              {bypasses.map((bypass) => (
+                <div className={`notice ${bypass.status === "NON_CANONICAL_BYPASS" ? "warn" : "ok"}`} key={bypass.id}>
+                  {bypass.id} · {bypass.status} · {bypass.summary}
+                  {bypass.remediatedCandidateId ? ` · routed as ${bypass.remediatedCandidateId}` : ""}
+                </div>
+              ))}
+            </section>
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h2>SHA-256 Audit Log</h2>
+                  <p className="muted">Each event seals the previous hash. Bot 3 can verify the chain and cannot rewrite it.</p>
+                </div>
+                <div className="row">
+                  <button
+                    className="btn"
+                    disabled={busy !== null}
+                    onClick={() =>
+                      run("verify", async () => {
+                        const result = await api<{ verification: { valid: boolean; length: number; headHash: string } }>(
+                          "/api/audit/verify",
+                          { method: "POST", body: JSON.stringify({}) },
+                        );
+                        setNotice({
+                          tone: result.data.verification.valid ? "ok" : "bad",
+                          text: result.data.verification.valid
+                            ? `Hash chain VALID · ${result.data.verification.length} events · head ${result.data.verification.headHash}`
+                            : "Hash chain verification failed.",
+                        });
+                      })
+                    }
+                  >
+                    Verify Hash Chain
+                  </button>
+                  <button
+                    className="btn primary"
+                    disabled={busy !== null}
+                    onClick={() =>
+                      run("reset", async () => {
+                        await api("/api/reset", { method: "POST", body: JSON.stringify({}) });
+                        setNotice({
+                          tone: "ok",
+                          text: "Demo reset: 4 open tasks, 0 screened, 100% compliance, 0 bypasses.",
+                        });
+                        setTab("backlog");
+                      })
+                    }
+                  >
+                    Reset Demo
+                  </button>
+                </div>
+              </div>
+              <div className="audit-list">
+                {events
+                  .slice()
+                  .reverse()
+                  .map((event) => (
+                    <article className="audit-row" key={event.eventId}>
+                      <div className="row">
+                        <strong>
+                          #{event.seq} · {event.action}
+                        </strong>
+                        <span className="muted">{event.occurredAt}</span>
+                      </div>
+                      <div>{event.detail}</div>
+                      <div className="muted">{event.actor}</div>
+                      <div className="hash">
+                        prev {event.prevHash}
+                        <br />
+                        hash {event.hash}
+                      </div>
+                    </article>
+                  ))}
+              </div>
+            </section>
+          </>
+        ) : null}
+      </main>
+      <p className="footer-note">
+        Simulated executive demo for HSBC Retail Bank EMEA Talent Acquisition. No real candidate PII is stored or displayed.
+        Grok Bot Team Bots consume the CORS JSON API under human-in-the-loop controls.
+      </p>
+    </div>
+  );
+}
