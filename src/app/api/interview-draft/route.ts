@@ -1,5 +1,6 @@
 import { corsPreflight, json, readJson } from "@/lib/http";
 import { createInterviewDraft } from "@/lib/store";
+import { requireViewer, viewerActor } from "@/lib/viewer";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +9,8 @@ export function OPTIONS() {
 }
 
 export async function POST(request: Request) {
+  const identity = await requireViewer(request);
+  if (identity instanceof Response) return identity;
   const body = await readJson(request);
   const candidateId = typeof body.candidateId === "string" ? body.candidateId : "";
   const slotId = typeof body.slotId === "string" ? body.slotId : "";
@@ -15,7 +18,7 @@ export async function POST(request: Request) {
   const result = await createInterviewDraft({
     candidateId,
     slotId,
-    actor: typeof body.actor === "string" ? body.actor : undefined,
+    actor: viewerActor(identity),
   });
   if ("error" in result) return json({ ok: false, error: result.error }, result.status);
   return json({ ok: true, ...result }, result.status);

@@ -1,18 +1,15 @@
-import { CORS_HEADERS } from "./constants";
-
 export function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-      ...CORS_HEADERS,
+      "cache-control": "private, no-store",
     },
   });
 }
 
 export function corsPreflight(): Response {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+  return new Response(null, { status: 204 });
 }
 
 export async function readJson(request: Request): Promise<Record<string, unknown>> {

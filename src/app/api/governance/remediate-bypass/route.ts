@@ -1,5 +1,6 @@
 import { corsPreflight, json, readJson } from "@/lib/http";
 import { remediateBypass } from "@/lib/store";
+import { requireViewer, viewerActor } from "@/lib/viewer";
 
 export const dynamic = "force-dynamic";
 
@@ -8,10 +9,12 @@ export function OPTIONS() {
 }
 
 export async function POST(request: Request) {
+  const identity = await requireViewer(request);
+  if (identity instanceof Response) return identity;
   const body = await readJson(request);
   const result = await remediateBypass(
     typeof body.bypassId === "string" ? body.bypassId : undefined,
-    typeof body.actor === "string" ? body.actor : undefined,
+    viewerActor(identity),
   );
   if ("error" in result) return json({ ok: false, error: result.error }, result.status);
   return json({ ok: true, ...result }, result.status);

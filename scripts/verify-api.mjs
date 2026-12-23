@@ -22,7 +22,7 @@ assert(reset.status === 200, "reset failed");
 const backlog = await req("/api/backlog");
 assert(backlog.data.kpis.openTasks === 4, `expected 4 open tasks, got ${backlog.data.kpis.openTasks}`);
 assert(backlog.data.kpis.blindScreened === 0, "expected 0 screened");
-assert(backlog.headers.get("access-control-allow-origin") === "*", "CORS missing");
+assert(backlog.headers.get("access-control-allow-origin") !== "*", "wildcard CORS must stay off");
 
 const metrics = await req("/api/governance/metrics");
 assert(metrics.data.metrics.canonicalPathCompliancePct === 100, "expected 100% compliance");

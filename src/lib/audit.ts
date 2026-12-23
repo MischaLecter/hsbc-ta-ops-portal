@@ -62,14 +62,21 @@ export async function listAudit(): Promise<AuditEvent[]> {
   }));
 }
 
+async function latestAuditHead(): Promise<{ seq: number; hash: string } | null> {
+  const rows = await sql<{ seq: number; hash: string }>(
+    "select seq, hash from audit_log order by seq desc limit 1",
+  );
+  const row = rows[0];
+  return row ? { seq: Number(row.seq), hash: row.hash } : null;
+}
+
 export async function appendAudit(input: {
   actor: string;
   action: string;
   detail: string;
   payload?: Record<string, unknown>;
 }): Promise<AuditEvent> {
-  const existing = await listAudit();
-  const prev = existing.at(-1);
+  const prev = await latestAuditHead();
   const seq = (prev?.seq ?? 0) + 1;
   const eventId = `AUD-${String(seq).padStart(4, "0")}-${randomUUID().slice(0, 8)}`;
   const occurredAt = new Date().toISOString();

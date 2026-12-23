@@ -37,10 +37,3 @@ export const RUBRIC_WEIGHTS = [
 ] as const;
 
 export const GENESIS_HASH = "0".repeat(64);
-
-export const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With",
-  "Access-Control-Max-Age": "86400",
-};
