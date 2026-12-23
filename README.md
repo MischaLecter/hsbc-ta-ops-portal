@@ -34,4 +34,9 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000). Local development uses PGli
 - `GET /api/governance/metrics`
 - `POST /api/governance/simulate-bypass`
 - `POST /api/governance/remediate-bypass`
+- `POST /api/governance/simulate-outreach-bypass`
+- `POST /api/governance/remediate-outreach-bypass`
+- `GET /api/governance/ledger`
+- `GET /api/governance/export?format=json|csv`
+- `POST /api/bots/command`
 - `POST /api/reset`

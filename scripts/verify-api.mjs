@@ -27,6 +27,8 @@ assert(backlog.headers.get("access-control-allow-origin") !== "*", "wildcard COR
 const metrics = await req("/api/governance/metrics");
 assert(metrics.data.metrics.canonicalPathCompliancePct === 100, "expected 100% compliance");
 assert(metrics.data.metrics.nonCanonicalBypassAttempts === 0, "expected 0 bypasses");
+assert(metrics.data.metrics.processFlow.branches[0].pct === 100, "expected 100% canonical process flow");
+assert(Array.isArray(metrics.data.ledger) && metrics.data.ledger.length >= 4, "ledger missing");
 
 for (const id of ["CAND-101", "CAND-102", "CAND-104"]) {
   const scored = await req(`/api/candidates/${id}/score`, { method: "POST", body: "{}" });
@@ -66,6 +68,47 @@ assert(sign.data.draft.dispatchStatus === "MANUAL_DISPATCH_PENDING", "dispatch m
 const bypass = await req("/api/governance/simulate-bypass", { method: "POST", body: "{}" });
 assert(bypass.data.bypass.status === "NON_CANONICAL_BYPASS", "bypass not quarantined");
 assert(bypass.data.metrics.canonicalPathCompliancePct < 100, "compliance should drop");
+
+const outreach = await req("/api/governance/simulate-outreach-bypass", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ candidateId: "CAND-102" }),
+});
+assert(outreach.data.bypass.status === "OUTREACH_INTERCEPTED", "outreach not intercepted");
+assert(outreach.data.metrics.canonicalPathCompliancePct < 100, "outreach should drop compliance");
+assert(outreach.data.metrics.processFlow.branches.find((b) => b.id === "outreach").count >= 1, "outreach branch missing");
+
+const outreachFix = await req("/api/governance/remediate-outreach-bypass", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ bypassId: outreach.data.bypass.id }),
+});
+assert(outreachFix.status === 200, "outreach remediation failed");
+
+const bot1 = await req("/api/bots/command", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ botId: "bot-1", command: "Screen all pending candidates" }),
+});
+assert(bot1.data.ok === true, "bot 1 command failed");
+
+const bot3 = await req("/api/bots/command", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ botId: "bot-3", command: "Show process flow & % per path" }),
+});
+assert(bot3.data.readOnly === true, "bot 3 must be read-only");
+assert(bot3.data.data.branches.length === 4, "bot 3 process flow missing");
+
+const bot3Write = await req("/api/bots/command", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ botId: "bot-3", command: "Reset the demo and screen everyone" }),
+});
+assert(bot3Write.status === 403, "bot 3 write must be refused");
+
+const exportJson = await req("/api/governance/export?format=json");
+assert(exportJson.data.metrics && exportJson.data.auditChain, "export json failed");
 
 const remediate = await req("/api/governance/remediate-bypass", {
   method: "POST",

@@ -8,8 +8,10 @@ import type {
   BacklogKpis,
   BypassRecord,
   CandidateRecord,
+  CaseLedgerRow,
   DraftRecord,
   GovernanceMetrics,
+  ProcessFlow,
   InterviewSlot,
   TaskRecord,
 } from "./types";
@@ -84,6 +86,10 @@ function mapBypass(row: Record<string, unknown>): BypassRecord {
     remediatedCandidateId: row.remediated_candidate_id == null ? null : String(row.remediated_candidate_id),
     createdAt: new Date(String(row.created_at)).toISOString(),
     remediatedAt: row.remediated_at ? new Date(String(row.remediated_at)).toISOString() : null,
+    kind: row.kind == null || row.kind === "" ? "OFF_PROCESS_CV_BYPASS" : String(row.kind),
+    hub: row.hub == null || row.hub === "" ? "EMEA" : String(row.hub),
+    actor: row.actor == null || row.actor === "" ? "Hiring Manager" : String(row.actor),
+    candidateId: row.candidate_id == null ? null : String(row.candidate_id),
   };
 }
 
@@ -110,6 +116,7 @@ async function seedIfEmpty(): Promise<void> {
 
 export async function resetDemo(actor = "TA Ops"): Promise<{ ok: true }> {
   await sql("delete from audit_log");
+  await sql("delete from bot_console_log");
   await sql("delete from drafts");
   await sql("delete from tasks");
   await sql("delete from bypass_records");
@@ -443,8 +450,8 @@ export async function simulateBypass(actor = "Hiring Manager (simulated)") {
   }
   const id = `BYPASS-${Date.now().toString(36).toUpperCase()}`;
   await sql(
-    `insert into bypass_records (id, status, source, summary)
-     values ($1,'NON_CANONICAL_BYPASS',$2,$3)`,
+    `insert into bypass_records (id, status, source, summary, kind, hub, actor, candidate_id)
+     values ($1,'NON_CANONICAL_BYPASS',$2,$3,'OFF_PROCESS_CV_BYPASS','Madrid','Hiring Manager',null)`,
     [
       id,
       "Hiring Manager raw CV forward",
@@ -543,20 +550,30 @@ export async function remediateBypass(bypassId?: string, actor = "TA Governance"
 
 export async function getGovernanceMetrics(): Promise<GovernanceMetrics> {
   await ensureSeeded();
-  const [events, chain, candidates, bypasses] = await Promise.all([
+  const [events, chain, candidates, bypasses, draftsRows] = await Promise.all([
     listAudit(),
     verifyAuditChain(),
     getCandidates(),
     getBypasses(),
+    getDrafts(),
   ]);
   const screening = events.filter((event) => event.action === "BLIND_SCREENING_SCORED").length;
   const drafts = events.filter(
     (event) => event.action === "SHORTLIST_DRAFT_CREATED" || event.action === "INTERVIEW_DRAFT_CREATED",
   ).length;
   const bypassAttempts = events.filter((event) => event.action === "OFF_PROCESS_CV_SUBMISSION").length;
+  const outreachAttempts = events.filter((event) => event.action === "DIRECT_OUTREACH_WITHOUT_APPROVAL").length;
   const blocked = events.filter((event) => event.action === "BIAS_REJECTION_ATTACK_BLOCKED").length;
-  const remediated = events.filter((event) => event.action === "BYPASS_REMEDIATED_TO_CANONICAL").length;
-  const openBypass = bypasses.filter((row) => row.status === "NON_CANONICAL_BYPASS").length;
+  const skippedRubric = events.filter(
+    (event) => event.action === "OFF_PROCESS_CV_SUBMISSION" || event.action === "SKIPPED_RUBRIC",
+  ).length;
+  const remediated = events.filter(
+    (event) =>
+      event.action === "BYPASS_REMEDIATED_TO_CANONICAL" || event.action === "OUTREACH_BYPASS_REMEDIATED",
+  ).length;
+  const openBypass = bypasses.filter(
+    (row) => row.status === "NON_CANONICAL_BYPASS" || row.status === "OUTREACH_INTERCEPTED",
+  ).length;
   const quarantinedCandidates = candidates.filter((row) => row.status === "NON_CANONICAL_BYPASS").length;
   const canonicalEvents = screening + drafts + events.filter((event) => event.action === "HUMAN_SIGNOFF_RECORDED").length;
   let pct = 100;
@@ -566,7 +583,7 @@ export async function getGovernanceMetrics(): Promise<GovernanceMetrics> {
   if (!chain.valid) pct = 0;
   return {
     canonicalPathCompliancePct: pct,
-    nonCanonicalBypassAttempts: bypassAttempts,
+    nonCanonicalBypassAttempts: bypassAttempts + outreachAttempts,
     canonicalEvents,
     blockedPolicyAttempts: blocked,
     chainValid: chain.valid,
@@ -577,11 +594,386 @@ export async function getGovernanceMetrics(): Promise<GovernanceMetrics> {
       offProcessBypass: bypassAttempts,
       biasRejectionBlocked: blocked,
       remediatedToCanonical: remediated,
+      outreachBypass: outreachAttempts,
+      skippedRubric,
     },
+    deviations: buildDeviationBreakdown(events, bypasses, candidates),
+    processFlow: buildProcessFlow(events, bypasses, candidates, draftsRows),
   };
+}
+
+function pct(count: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.round((count / total) * 100);
+}
+
+function buildProcessFlow(
+  events: AuditEvent[],
+  bypasses: BypassRecord[],
+  candidates: CandidateRecord[],
+  drafts: DraftRecord[],
+): ProcessFlow {
+  const cvBypasses = bypasses.filter((row) => row.kind !== "DIRECT_OUTREACH_BYPASS");
+  const outreach = bypasses.filter((row) => row.kind === "DIRECT_OUTREACH_BYPASS");
+  const openCv = cvBypasses.filter((row) => row.status === "NON_CANONICAL_BYPASS").length;
+  const totalCases = candidates.length + openCv;
+  const outreachOpenIds = new Set(
+    outreach.filter((row) => row.status === "OUTREACH_INTERCEPTED").map((row) => row.candidateId),
+  );
+  const canonicalCandidates = candidates.filter((row) => !outreachOpenIds.has(row.id));
+  const screened = canonicalCandidates.filter((row) => row.score != null).length;
+  const inApproval = drafts.filter((draft) => draft.status === "PENDING_HUMAN_APPROVAL").length;
+  const interviewOrApproved = canonicalCandidates.filter((row) =>
+    ["SHORTLIST_APPROVED", "INTERVIEW_DRAFT_PENDING", "INTERVIEW_APPROVED"].includes(row.status),
+  ).length;
+  const biasBlocked = events.filter((event) => event.action === "BIAS_REJECTION_ATTACK_BLOCKED").length;
+  const cvQuarantined = cvBypasses.filter((row) => row.status === "NON_CANONICAL_BYPASS").length;
+  const cvRemediated = cvBypasses.filter((row) => row.status === "REMEDIATED_TO_CANONICAL").length;
+  const outreachIntercepted = outreach.filter((row) => row.status === "OUTREACH_INTERCEPTED").length;
+  const outreachRemediated = outreach.filter((row) => row.status === "REMEDIATED_TO_APPROVAL_QUEUE").length;
+
+  return {
+    totalCases,
+    branches: [
+      {
+        id: "canonical",
+        label: "Canonical Path: Intake → Zero-PII Blind Screening → Human Approval Queue → Interview Draft / Approved",
+        path: "CANONICAL",
+        count: canonicalCandidates.length,
+        pct: pct(canonicalCandidates.length, totalCases),
+        steps: [
+          { id: "intake", label: "Intake", count: canonicalCandidates.length, pct: pct(canonicalCandidates.length, totalCases) },
+          { id: "screening", label: "Zero-PII Blind Screening", count: screened, pct: pct(screened, totalCases) },
+          { id: "approval", label: "Human Approval Queue", count: inApproval, pct: pct(inApproval, totalCases) },
+          {
+            id: "interview",
+            label: "Interview Draft / Approved",
+            count: interviewOrApproved,
+            pct: pct(interviewOrApproved, totalCases),
+          },
+        ],
+      },
+      {
+        id: "cv-bypass",
+        label: "Off-Process CV Bypass → Quarantined → Remediated to Canonical",
+        path: "DEVIATION",
+        count: cvBypasses.length,
+        pct: pct(cvBypasses.length, Math.max(totalCases, 1)),
+        steps: [
+          { id: "cv-in", label: "Off-Process CV Bypass", count: cvBypasses.length, pct: pct(cvBypasses.length, Math.max(totalCases, 1)) },
+          { id: "cv-q", label: "Quarantined", count: cvQuarantined, pct: pct(cvQuarantined, Math.max(totalCases, 1)) },
+          { id: "cv-r", label: "Remediated to Canonical", count: cvRemediated, pct: pct(cvRemediated, Math.max(totalCases, 1)) },
+        ],
+      },
+      {
+        id: "bias",
+        label: "Automated/Bias Rejection Attempt → Hard Blocked 403",
+        path: "DEVIATION",
+        count: biasBlocked,
+        pct: pct(biasBlocked, Math.max(totalCases, 1)),
+        steps: [
+          { id: "bias-attempt", label: "Automated/Bias Rejection Attempt", count: biasBlocked, pct: pct(biasBlocked, Math.max(totalCases, 1)) },
+          { id: "bias-block", label: "Hard Blocked 403", count: biasBlocked, pct: pct(biasBlocked, Math.max(totalCases, 1)) },
+        ],
+      },
+      {
+        id: "outreach",
+        label: "Direct Outreach Bypass → Intercepted",
+        path: "DEVIATION",
+        count: outreach.length,
+        pct: pct(outreach.length, Math.max(totalCases, 1)),
+        steps: [
+          { id: "out-in", label: "Direct Outreach Bypass", count: outreach.length, pct: pct(outreach.length, Math.max(totalCases, 1)) },
+          { id: "out-int", label: "Intercepted", count: outreachIntercepted + outreachRemediated, pct: pct(outreachIntercepted + outreachRemediated, Math.max(totalCases, 1)) },
+        ],
+      },
+    ],
+  };
+}
+
+function classifyActor(actor: string): string {
+  const value = actor.toLowerCase();
+  if (value.includes("bot 1") || value.includes("intake")) return "Bot 1";
+  if (value.includes("bot 2") || value.includes("coordinator")) return "Bot 2";
+  if (value.includes("bot 3") || value.includes("auditor") || value.includes("governance")) return "Bot 3";
+  if (value.includes("hiring manager")) return "Hiring Manager";
+  return "TA Lead";
+}
+
+function classifyHub(market: string | null | undefined): string {
+  if (!market) return "Madrid";
+  if (market.includes("London") && market.includes("Madrid")) return "London";
+  if (market.includes("London")) return "London";
+  return "Madrid";
+}
+
+function buildDeviationBreakdown(
+  events: AuditEvent[],
+  bypasses: BypassRecord[],
+  candidates: CandidateRecord[],
+): GovernanceMetrics["deviations"] {
+  const byType: Record<string, number> = {
+    "Off-Process CV Bypass": 0,
+    "Blocked Automated/Bias Rejection": 0,
+    "Direct Outreach Without Approval": 0,
+    "Skipped Rubric": 0,
+  };
+  const byHub: Record<string, number> = { Madrid: 0, London: 0 };
+  const byActor: Record<string, number> = {
+    "Bot 1": 0,
+    "Bot 2": 0,
+    "Bot 3": 0,
+    "TA Lead": 0,
+    "Hiring Manager": 0,
+  };
+
+  const bump = (type: string, hub: string, actor: string) => {
+    byType[type] = (byType[type] ?? 0) + 1;
+    const hubKey = hub === "London" ? "London" : "Madrid";
+    byHub[hubKey] += 1;
+    const actorKey = classifyActor(actor);
+    byActor[actorKey] = (byActor[actorKey] ?? 0) + 1;
+  };
+
+  for (const event of events) {
+    if (event.action === "OFF_PROCESS_CV_SUBMISSION") {
+      bump("Off-Process CV Bypass", "Madrid", "Hiring Manager");
+      bump("Skipped Rubric", "Madrid", "Hiring Manager");
+    } else if (event.action === "BIAS_REJECTION_ATTACK_BLOCKED") {
+      const candidateId = String(event.payload.candidateId ?? "CAND-104");
+      const candidate = candidates.find((row) => row.id === candidateId);
+      bump("Blocked Automated/Bias Rejection", classifyHub(candidate?.market), event.actor);
+    } else if (event.action === "DIRECT_OUTREACH_WITHOUT_APPROVAL") {
+      const candidateId = String(event.payload.candidateId ?? "");
+      const candidate = candidates.find((row) => row.id === candidateId);
+      bump("Direct Outreach Without Approval", classifyHub(candidate?.market ?? String(event.payload.hub ?? "")), event.actor);
+    } else if (event.action === "SKIPPED_RUBRIC") {
+      bump("Skipped Rubric", classifyHub(String(event.payload.hub ?? "")), event.actor);
+    }
+  }
+
+  void bypasses;
+  return { byType, byHub, byActor };
 }
 
 export async function getAuditPayload(): Promise<{ events: AuditEvent[]; verification: Awaited<ReturnType<typeof verifyAuditChain>> }> {
   await ensureSeeded();
   return { events: await listAudit(), verification: await verifyAuditChain() };
+}
+
+function latestHashFor(events: AuditEvent[], predicate: (event: AuditEvent) => boolean): string {
+  const match = [...events].reverse().find(predicate);
+  return match?.hash ?? events.at(-1)?.hash ?? "0".repeat(64);
+}
+
+export async function getCaseLedger(): Promise<CaseLedgerRow[]> {
+  await ensureSeeded();
+  const [candidates, drafts, bypasses, events] = await Promise.all([
+    getCandidates(),
+    getDrafts(),
+    getBypasses(),
+    listAudit(),
+  ]);
+  const rows: CaseLedgerRow[] = candidates.map((candidate) => {
+    const outreach = bypasses.find(
+      (row) => row.kind === "DIRECT_OUTREACH_BYPASS" && row.candidateId === candidate.id,
+    );
+    const pendingDraft = drafts.find(
+      (draft) => draft.candidateId === candidate.id && draft.status === "PENDING_HUMAN_APPROVAL",
+    );
+    const deviation = Boolean(outreach);
+    return {
+      caseId: `CASE-${candidate.id}`,
+      candidateId: candidate.id,
+      hub: candidate.market,
+      path: deviation && outreach?.status === "OUTREACH_INTERCEPTED" ? "DEVIATION" : "CANONICAL",
+      deviationType: outreach ? "Direct Outreach Without Approval" : candidate.biasRiskFlag ? "Bias Guardrail Observed" : null,
+      currentStage: pendingDraft ? pendingDraft.status : candidate.status,
+      remediationStatus: outreach
+        ? outreach.status === "OUTREACH_INTERCEPTED"
+          ? "OPEN — awaiting approval-queue remediation"
+          : "REMEDIATED_TO_APPROVAL_QUEUE"
+        : "NONE",
+      linkedHash: latestHashFor(
+        events,
+        (event) =>
+          String(event.payload.candidateId ?? "") === candidate.id ||
+          String(event.payload.bypassId ?? "") === (outreach?.id ?? ""),
+      ),
+    };
+  });
+
+  for (const bypass of bypasses.filter((row) => row.kind !== "DIRECT_OUTREACH_BYPASS")) {
+    rows.push({
+      caseId: bypass.id,
+      candidateId: bypass.remediatedCandidateId ?? "UNASSIGNED",
+      hub: bypass.hub,
+      path: bypass.status === "NON_CANONICAL_BYPASS" ? "DEVIATION" : "CANONICAL",
+      deviationType: "Off-Process CV Bypass",
+      currentStage: bypass.status,
+      remediationStatus:
+        bypass.status === "NON_CANONICAL_BYPASS"
+          ? "OPEN — quarantined pending canonical screening"
+          : "REMEDIATED_TO_CANONICAL",
+      linkedHash: latestHashFor(events, (event) => String(event.payload.bypassId ?? "") === bypass.id),
+    });
+  }
+  return rows;
+}
+
+export async function simulateOutreachBypass(actor = "TA Lead", candidateId?: string) {
+  await ensureSeeded();
+  const open = (await getBypasses()).find((row) => row.status === "OUTREACH_INTERCEPTED");
+  if (open) {
+    return { bypass: open, reused: true, metrics: await getGovernanceMetrics(), status: 200 as const };
+  }
+  const candidates = await getCandidates();
+  const candidate =
+    candidates.find((row) => row.id === candidateId) ??
+    candidates.find((row) => row.id === "CAND-102") ??
+    candidates[0];
+  if (!candidate) return { error: "CANDIDATE_NOT_FOUND", status: 404 as const };
+
+  const id = `OUTREACH-${Date.now().toString(36).toUpperCase()}`;
+  await sql(
+    `insert into bypass_records (id, status, source, summary, kind, hub, actor, candidate_id)
+     values ($1,'OUTREACH_INTERCEPTED',$2,$3,'DIRECT_OUTREACH_BYPASS',$4,$5,$6)`,
+    [
+      id,
+      "Direct candidate contact outside approval queue",
+      "DIRECT_OUTREACH_WITHOUT_APPROVAL — Candidate contact attempted before human sign-off",
+      classifyHub(candidate.market),
+      actor,
+      candidate.id,
+    ],
+  );
+  const event = await appendAudit({
+    actor,
+    action: "DIRECT_OUTREACH_WITHOUT_APPROVAL",
+    detail: `DIRECT_OUTREACH_WITHOUT_APPROVAL — Attempted direct contact with ${candidate.id} outside the human-approval queue. Intercepted and flagged.`,
+    payload: {
+      bypassId: id,
+      candidateId: candidate.id,
+      hub: classifyHub(candidate.market),
+      status: "OUTREACH_INTERCEPTED",
+      canonicalPath: false,
+      intercepted: true,
+    },
+  });
+  return {
+    bypass: (await getBypasses()).find((row) => row.id === id),
+    candidate,
+    audit: event,
+    metrics: await getGovernanceMetrics(),
+    status: 201 as const,
+  };
+}
+
+export async function remediateOutreachBypass(bypassId?: string, actor = "TA Lead") {
+  await ensureSeeded();
+  const bypasses = await getBypasses();
+  const bypass = bypassId
+    ? bypasses.find((row) => row.id === bypassId)
+    : bypasses.find((row) => row.status === "OUTREACH_INTERCEPTED");
+  if (!bypass) return { error: "OUTREACH_BYPASS_NOT_FOUND", status: 404 as const };
+  if (bypass.status !== "OUTREACH_INTERCEPTED") return { error: "OUTREACH_BYPASS_NOT_OPEN", status: 409 as const };
+  const candidateId = bypass.candidateId ?? "CAND-102";
+  let candidate = await getCandidate(candidateId);
+  if (!candidate) return { error: "CANDIDATE_NOT_FOUND", status: 404 as const };
+  if (candidate.score == null) {
+    await scoreCandidate(candidateId, "Bot 1 · TA Intake & Blind Screening");
+    candidate = (await getCandidate(candidateId))!;
+  }
+  let draft = (await getDrafts()).find(
+    (row) => row.kind === "SHORTLIST" && row.candidateId === candidateId && row.status !== "REJECTED",
+  );
+  if (!draft && candidate.recommendation === "STRONG_MATCH") {
+    const created = await createShortlistDraft({
+      candidateId,
+      actor: "Bot 2 · TA Coordinator & Hiring Ops",
+      rationale: `${candidateId} was pulled back from a direct-outreach bypass into the human approval queue.`,
+    });
+    if (!("error" in created)) draft = created.draft;
+  }
+  if (!draft) {
+    const id = `SL-${candidateId}-REMEDIATE`;
+    const payload = {
+      candidateId,
+      reason: "Direct outreach intercepted; human review required before any candidate contact.",
+      externalDispatch: "MANUAL_ONLY",
+    };
+    await sql(
+      `insert into drafts (id, kind, candidate_id, status, payload, dispatch_status)
+       values ($1,'SHORTLIST',$2,'PENDING_HUMAN_APPROVAL',$3::jsonb,'MANUAL_DISPATCH_PENDING')
+       on conflict (id) do nothing`,
+      [id, candidateId, JSON.stringify(payload)],
+    );
+    await sql(`update candidates set status = 'PENDING_HUMAN_APPROVAL', updated_at = now() where id = $1`, [candidateId]);
+    draft = (await getDrafts()).find((row) => row.id === id);
+  }
+  await sql(
+    `update bypass_records
+        set status = 'REMEDIATED_TO_APPROVAL_QUEUE', remediated_candidate_id = $2, remediated_at = now()
+      where id = $1`,
+    [bypass.id, candidateId],
+  );
+  const event = await appendAudit({
+    actor,
+    action: "OUTREACH_BYPASS_REMEDIATED",
+    detail: `${bypass.id} remediated into the human approval queue for ${candidateId}. Direct outreach remains blocked; dispatch stays manual.`,
+    payload: {
+      bypassId: bypass.id,
+      candidateId,
+      draftId: draft?.id ?? null,
+      status: "PENDING_HUMAN_APPROVAL",
+    },
+  });
+  return {
+    bypass: (await getBypasses()).find((row) => row.id === bypass.id),
+    draft,
+    candidate: await getCandidate(candidateId),
+    audit: event,
+    metrics: await getGovernanceMetrics(),
+    status: 200 as const,
+  };
+}
+
+export async function exportAuditReport() {
+  await ensureSeeded();
+  const [metrics, ledger, audit] = await Promise.all([getGovernanceMetrics(), getCaseLedger(), getAuditPayload()]);
+  return {
+    generatedAt: new Date().toISOString(),
+    requisitionId: REQUISITION.id,
+    metrics,
+    ledger,
+    auditChain: audit.events,
+    verification: audit.verification,
+  };
+}
+
+export function reportToCsv(report: Awaited<ReturnType<typeof exportAuditReport>>): string {
+  const lines = [
+    "section,key,value",
+    `metrics,canonicalPathCompliancePct,${report.metrics.canonicalPathCompliancePct}`,
+    `metrics,nonCanonicalBypassAttempts,${report.metrics.nonCanonicalBypassAttempts}`,
+    `metrics,chainValid,${report.verification.valid}`,
+  ];
+  for (const [key, value] of Object.entries(report.metrics.deviations.byType)) {
+    lines.push(`deviationType,${csv(key)},${value}`);
+  }
+  for (const row of report.ledger) {
+    lines.push(
+      `ledger,${csv(row.caseId)},${csv(
+        [row.candidateId, row.hub, row.path, row.deviationType ?? "", row.currentStage, row.remediationStatus, row.linkedHash].join("|"),
+      )}`,
+    );
+  }
+  for (const event of report.auditChain) {
+    lines.push(`audit,${event.seq},${csv([event.action, event.actor, event.hash].join("|"))}`);
+  }
+  return lines.join("\n");
+}
+
+function csv(value: string): string {
+  return `"${value.replaceAll('"', '""')}"`;
 }

@@ -83,6 +83,48 @@ export interface BypassRecord {
   remediatedCandidateId: string | null;
   createdAt: string;
   remediatedAt: string | null;
+  kind: string;
+  hub: string;
+  actor: string;
+  candidateId: string | null;
+}
+
+export interface DeviationBreakdown {
+  byType: Record<string, number>;
+  byHub: Record<string, number>;
+  byActor: Record<string, number>;
+}
+
+export interface CaseLedgerRow {
+  caseId: string;
+  candidateId: string;
+  hub: string;
+  path: "CANONICAL" | "DEVIATION";
+  deviationType: string | null;
+  currentStage: string;
+  remediationStatus: string;
+  linkedHash: string;
+}
+
+export interface ProcessFlowStep {
+  id: string;
+  label: string;
+  count: number;
+  pct: number;
+}
+
+export interface ProcessFlowBranch {
+  id: string;
+  label: string;
+  path: "CANONICAL" | "DEVIATION";
+  count: number;
+  pct: number;
+  steps: ProcessFlowStep[];
+}
+
+export interface ProcessFlow {
+  totalCases: number;
+  branches: ProcessFlowBranch[];
 }
 
 export interface AuditEvent {
@@ -117,5 +159,9 @@ export interface GovernanceMetrics {
     offProcessBypass: number;
     biasRejectionBlocked: number;
     remediatedToCanonical: number;
+    outreachBypass: number;
+    skippedRubric: number;
   };
+  deviations: DeviationBreakdown;
+  processFlow: ProcessFlow;
 }

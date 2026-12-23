@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { BotsConsole } from "./BotsConsole";
+import { ProcessFlow, type ProcessFlowData } from "./ProcessFlow";
 
-type TabId = "backlog" | "screening" | "approvals" | "governance";
+type TabId = "backlog" | "screening" | "approvals" | "governance" | "console";
 
 interface Candidate {
   id: string;
@@ -66,6 +68,18 @@ interface Bypass {
   source: string;
   summary: string;
   remediatedCandidateId: string | null;
+  kind?: string;
+}
+
+interface LedgerRow {
+  caseId: string;
+  candidateId: string;
+  hub: string;
+  path: "CANONICAL" | "DEVIATION";
+  deviationType: string | null;
+  currentStage: string;
+  remediationStatus: string;
+  linkedHash: string;
 }
 
 const TABS: Array<{ id: TabId; label: string }> = [
@@ -73,6 +87,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: "screening", label: "Blind Screening" },
   { id: "approvals", label: "Human Approval Queue" },
   { id: "governance", label: "Governance & Audit" },
+  { id: "console", label: "Team Bots Console" },
 ];
 
 async function api<T>(path: string, init?: RequestInit): Promise<{ status: number; data: T }> {
@@ -117,9 +132,19 @@ export function Portal() {
       offProcessBypass: 0,
       biasRejectionBlocked: 0,
       remediatedToCanonical: 0,
+      outreachBypass: 0,
+      skippedRubric: 0,
     },
+    deviations: {
+      byType: {} as Record<string, number>,
+      byHub: {} as Record<string, number>,
+      byActor: {} as Record<string, number>,
+    },
+    processFlow: null as ProcessFlowData | null,
   });
   const [bypasses, setBypasses] = useState<Bypass[]>([]);
+  const [ledger, setLedger] = useState<LedgerRow[]>([]);
+  const [ledgerFilter, setLedgerFilter] = useState<"ALL" | "CANONICAL" | "DEVIATION">("ALL");
   const [selectedSlot, setSelectedSlot] = useState<Record<string, string>>({});
 
   const refresh = useCallback(async () => {
@@ -128,7 +153,7 @@ export function Portal() {
       api<{ drafts: Draft[] }>("/api/drafts"),
       api<{ slots: Slot[] }>("/api/interview-slots"),
       api<{ events: AuditEvent[]; verification: { valid: boolean } }>("/api/audit"),
-      api<{ metrics: typeof metrics; bypasses: Bypass[] }>("/api/governance/metrics"),
+      api<{ metrics: typeof metrics; bypasses: Bypass[]; ledger: LedgerRow[] }>("/api/governance/metrics"),
     ]);
     setKpis(backlog.data.kpis);
     setTasks(backlog.data.tasks);
@@ -139,6 +164,7 @@ export function Portal() {
     setChainValid(auditRes.data.verification.valid);
     setMetrics(govRes.data.metrics);
     setBypasses(govRes.data.bypasses);
+    setLedger(govRes.data.ledger ?? []);
     setLoading(false);
   }, []);
 
@@ -158,6 +184,8 @@ export function Portal() {
     [drafts],
   );
   const openBypass = bypasses.find((row) => row.status === "NON_CANONICAL_BYPASS");
+  const openOutreach = bypasses.find((row) => row.status === "OUTREACH_INTERCEPTED");
+  const filteredLedger = ledger.filter((row) => ledgerFilter === "ALL" || row.path === ledgerFilter);
 
   async function run(label: string, work: () => Promise<void>) {
     setBusy(label);
@@ -187,7 +215,12 @@ export function Portal() {
               <p>Blind Screening, Human-in-the-Loop Approvals & Canonical Governance</p>
             </div>
           </div>
-          <div className="badge">100% Simulated Demo Data · Zero Real PII</div>
+          <div className="row">
+            <button className="btn primary" onClick={() => setTab("console")}>
+              Open Team Bots Console
+            </button>
+            <div className="badge">100% Simulated Demo Data · Zero Real PII</div>
+          </div>
         </div>
       </header>
 
@@ -606,6 +639,24 @@ export function Portal() {
                     Simulate Off-Process CV Bypass
                   </button>
                   <button
+                    className="btn danger"
+                    disabled={busy !== null}
+                    onClick={() =>
+                      run("outreach", async () => {
+                        const result = await api<{ metrics: typeof metrics }>("/api/governance/simulate-outreach-bypass", {
+                          method: "POST",
+                          body: JSON.stringify({ candidateId: "CAND-102" }),
+                        });
+                        setNotice({
+                          tone: "warn",
+                          text: `Direct outreach intercepted. Compliance is now ${result.data.metrics.canonicalPathCompliancePct}%.`,
+                        });
+                      })
+                    }
+                  >
+                    Simulate Direct Outreach Bypass
+                  </button>
+                  <button
                     className="btn primary"
                     disabled={busy !== null || !openBypass}
                     onClick={() =>
@@ -622,6 +673,42 @@ export function Portal() {
                     }
                   >
                     Route to Canonical Blind Screening
+                  </button>
+                  <button
+                    className="btn primary"
+                    disabled={busy !== null || !openOutreach}
+                    onClick={() =>
+                      run("remediate-outreach", async () => {
+                        await api("/api/governance/remediate-outreach-bypass", {
+                          method: "POST",
+                          body: JSON.stringify({ bypassId: openOutreach?.id }),
+                        });
+                        setNotice({
+                          tone: "ok",
+                          text: "Intercepted outreach remediated into the human approval queue. Dispatch remains manual.",
+                        });
+                      })
+                    }
+                  >
+                    Remediate Outreach to Approval Queue
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      window.location.href = "/api/governance/export?format=json";
+                    }}
+                  >
+                    Export Audit Report JSON
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      window.location.href = "/api/governance/export?format=csv";
+                    }}
+                  >
+                    Export Audit Report CSV
                   </button>
                 </div>
               </div>
@@ -648,11 +735,100 @@ export function Portal() {
                 </li>
               </ul>
               {bypasses.map((bypass) => (
-                <div className={`notice ${bypass.status === "NON_CANONICAL_BYPASS" ? "warn" : "ok"}`} key={bypass.id}>
+                <div
+                  className={`notice ${
+                    bypass.status === "NON_CANONICAL_BYPASS" || bypass.status === "OUTREACH_INTERCEPTED" ? "warn" : "ok"
+                  }`}
+                  key={bypass.id}
+                >
                   {bypass.id} · {bypass.status} · {bypass.summary}
                   {bypass.remediatedCandidateId ? ` · routed as ${bypass.remediatedCandidateId}` : ""}
                 </div>
               ))}
+            </section>
+            <ProcessFlow flow={metrics.processFlow} />
+            <section className="panel">
+              <h2>Canonical vs. Non-Canonical Breakdown</h2>
+              <div className="breakdown-grid">
+                <div>
+                  <h3>Deviation Type</h3>
+                  <ul className="breakdown">
+                    {Object.entries(metrics.deviations.byType).map(([label, value]) => (
+                      <li key={label}>
+                        <span>{label}</span>
+                        <strong>{value}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <h3>Hub</h3>
+                  <ul className="breakdown">
+                    {Object.entries(metrics.deviations.byHub).map(([label, value]) => (
+                      <li key={label}>
+                        <span>{label}</span>
+                        <strong>{value}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <h3>Actor</h3>
+                  <ul className="breakdown">
+                    {Object.entries(metrics.deviations.byActor).map(([label, value]) => (
+                      <li key={label}>
+                        <span>{label}</span>
+                        <strong>{value}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </section>
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h2>Case Compliance Ledger</h2>
+                  <p className="muted">Each case shows path, stage, remediation status, and the linked SHA-256 hash.</p>
+                </div>
+                <select value={ledgerFilter} onChange={(event) => setLedgerFilter(event.target.value as typeof ledgerFilter)}>
+                  <option value="ALL">All cases</option>
+                  <option value="CANONICAL">Canonical path</option>
+                  <option value="DEVIATION">Deviation</option>
+                </select>
+              </div>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Case</th>
+                      <th>Candidate</th>
+                      <th>Hub</th>
+                      <th>Path</th>
+                      <th>Deviation</th>
+                      <th>Stage</th>
+                      <th>Remediation</th>
+                      <th>SHA-256</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredLedger.map((row) => (
+                      <tr key={row.caseId}>
+                        <td>{row.caseId}</td>
+                        <td>{row.candidateId}</td>
+                        <td>{row.hub}</td>
+                        <td>
+                          <span className={`pill ${row.path === "CANONICAL" ? "ok" : "bad"}`}>{row.path}</span>
+                        </td>
+                        <td className="wrap">{row.deviationType ?? "—"}</td>
+                        <td>{row.currentStage}</td>
+                        <td className="wrap">{row.remediationStatus}</td>
+                        <td className="hash">{row.linkedHash.slice(0, 16)}…</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </section>
             <section className="panel">
               <div className="panel-head">
@@ -724,6 +900,8 @@ export function Portal() {
             </section>
           </>
         ) : null}
+
+        {!loading && tab === "console" ? <BotsConsole onMutated={refresh} /> : null}
       </main>
       <p className="footer-note">
         Simulated executive demo for HSBC Retail Bank EMEA Talent Acquisition. No real candidate PII is stored or displayed.
