@@ -42,6 +42,21 @@ export interface CandidateRecord {
   profile: CandidateProfile;
   rubricBreakdown: RubricCriterion[] | null;
   screenedAt: string | null;
+  foundryRedaction?: {
+    candidateId: string;
+    endpoint: string;
+    simulated: true;
+    latencyMs: number;
+    redactionCount: number;
+    rawInput: {
+      fullName: string;
+      email: string;
+      phone: string;
+      address: string;
+      age?: string;
+    };
+    redactedOutput: Record<string, string>;
+  } | null;
 }
 
 export interface TaskRecord {

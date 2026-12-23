@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BotsConsole } from "./BotsConsole";
 import { ProcessFlow, type ProcessFlowData } from "./ProcessFlow";
+import { RedactionPanel } from "./RedactionPanel";
+import { ScoreGauge } from "./ScoreGauge";
 
 type TabId = "backlog" | "screening" | "approvals" | "governance" | "console";
 
@@ -21,6 +23,15 @@ interface Candidate {
     portfolioSummary: string;
   };
   rubricBreakdown: Array<{ id: string; label: string; max: number; evidence: string; points: number }> | null;
+  foundryRedaction?: {
+    candidateId: string;
+    endpoint: string;
+    simulated: true;
+    latencyMs: number;
+    redactionCount: number;
+    rawInput: { fullName: string; email: string; phone: string; address: string; age?: string };
+    redactedOutput: Record<string, string>;
+  } | null;
 }
 
 interface Task {
@@ -342,31 +353,28 @@ export function Portal() {
             </section>
             <section className="panel">
               <h2>Anonymized candidate slate</h2>
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>ID</th>
-                      <th>Market</th>
-                      <th>Role</th>
-                      <th>Status</th>
-                      <th>Score</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {candidates.map((candidate) => (
-                      <tr key={candidate.id}>
-                        <td>{candidate.id}</td>
-                        <td>{candidate.market}</td>
-                        <td className="wrap">{candidate.roleTitle}</td>
-                        <td>
-                          <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
-                        </td>
-                        <td>{candidate.score == null ? "—" : `${candidate.score}/100`}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="visual-card-grid">
+                {candidates.map((candidate) => (
+                  <article className="visual-candidate" key={candidate.id}>
+                    <ScoreGauge score={candidate.score} />
+                    <div>
+                      <div className="row">
+                        <strong>{candidate.id}</strong>
+                        <span className="hub-badge">{candidate.market}</span>
+                        <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
+                      </div>
+                      <p className="muted">{candidate.roleTitle}</p>
+                      <ol className="timeline">
+                        <li className="done">Intake</li>
+                        <li className={candidate.foundryRedaction ? "done" : ""}>Foundry Zero-PII</li>
+                        <li className={candidate.score != null ? "done" : ""}>Blind screen</li>
+                        <li className={candidate.status.includes("APPROV") || candidate.status.includes("INTERVIEW") ? "done" : ""}>
+                          Human approval
+                        </li>
+                      </ol>
+                    </div>
+                  </article>
+                ))}
               </div>
             </section>
           </>
@@ -402,32 +410,41 @@ export function Portal() {
             </div>
             <div className="candidate-grid">
               {candidates.map((candidate) => (
-                <article className="candidate-card" key={candidate.id}>
-                  <div className="row">
-                    <h3>
-                      {candidate.id} · {candidate.market}
-                    </h3>
-                    <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
-                    {candidate.biasRiskFlag ? <span className="pill bad">BIAS_RISK_FLAG</span> : null}
+                <article className="candidate-card visual" key={candidate.id}>
+                  <div className="candidate-visual-head">
+                    <ScoreGauge score={candidate.score} />
+                    <div>
+                      <div className="row">
+                        <h3>{candidate.id}</h3>
+                        <span className="hub-badge">{candidate.market}</span>
+                        <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
+                        {candidate.biasRiskFlag ? <span className="pill bad">BIAS_RISK_FLAG</span> : null}
+                      </div>
+                      {candidate.recommendation ? (
+                        <span className={`pill ${pillClass(candidate.recommendation)}`}>{candidate.recommendation}</span>
+                      ) : null}
+                      <ol className="timeline">
+                        <li className="done">Intake</li>
+                        <li className={candidate.foundryRedaction ? "done" : ""}>Azure Foundry Zero-PII</li>
+                        <li className={candidate.score != null ? "done" : ""}>Blind Screening</li>
+                        <li>Human Approval</li>
+                      </ol>
+                    </div>
                   </div>
                   <p className="muted">{candidate.profile.marketNotes}</p>
-                  <p>{candidate.profile.portfolioSummary}</p>
-                  {candidate.score != null ? (
-                    <div className="scoreline">
-                      <strong>{candidate.score}/100</strong>
-                      <span className={`pill ${pillClass(candidate.recommendation ?? "")}`}>{candidate.recommendation}</span>
-                    </div>
-                  ) : null}
+                  <RedactionPanel redaction={candidate.foundryRedaction} />
                   {candidate.protectedNotesExcluded.length > 0 ? (
                     <div className="notice warn">{candidate.protectedNotesExcluded.join(" ")}</div>
                   ) : null}
                   {candidate.rubricBreakdown ? (
-                    <ul className="breakdown">
+                    <ul className="breakdown visual-bars">
                       {candidate.rubricBreakdown.map((row) => (
                         <li key={row.id}>
                           <span>
                             {row.label}
-                            <div className="muted">{row.evidence}</div>
+                            <div className="bar">
+                              <span style={{ width: `${(row.points / row.max) * 100}%` }} />
+                            </div>
                           </span>
                           <strong>
                             {row.points}/{row.max}

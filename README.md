@@ -26,6 +26,7 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000). Local development uses PGli
 - `GET /api/candidates`
 - `GET /api/candidates/:id`
 - `POST /api/candidates/:id/score`
+- `POST /api/foundry/anonymize/:id`
 - `POST /api/shortlist-draft`
 - `GET /api/interview-slots`
 - `POST /api/interview-draft`

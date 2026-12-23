@@ -2,11 +2,15 @@
 
 import { useState } from "react";
 import { ProcessFlow, type ProcessFlowData } from "./ProcessFlow";
+import { RedactionPanel } from "./RedactionPanel";
+import { ScoreGauge } from "./ScoreGauge";
 
 const BOTS = [
   {
     id: "bot-1",
     name: "TA Intake & Blind Screening",
+    badge: "B1",
+    tone: "bot1",
     prompts: [
       "Screen all pending candidates",
       "Screen CAND-104 & explain bias guardrail",
@@ -16,6 +20,8 @@ const BOTS = [
   {
     id: "bot-2",
     name: "TA Coordinator & Hiring Ops",
+    badge: "B2",
+    tone: "bot2",
     prompts: [
       "Match shortlisted candidates to Madrid/London slots",
       "Create human-approval interview drafts",
@@ -25,6 +31,8 @@ const BOTS = [
   {
     id: "bot-3",
     name: "TA Governance & Process Auditor",
+    badge: "B3",
+    tone: "bot3",
     prompts: [
       "Run full Canonical vs. Non-Canonical audit",
       "Explain why compliance dropped & how to remediate",
@@ -34,6 +42,16 @@ const BOTS = [
   },
 ] as const;
 
+interface Redaction {
+  candidateId: string;
+  endpoint: string;
+  simulated: true;
+  latencyMs: number;
+  redactionCount: number;
+  rawInput: { fullName: string; email: string; phone: string; address: string; age?: string };
+  redactedOutput: Record<string, string>;
+}
+
 interface BotReply {
   ok: boolean;
   summary: string;
@@ -41,7 +59,14 @@ interface BotReply {
   evidence: string[];
   mutations: string[];
   readOnly: boolean;
-  data?: ProcessFlowData | unknown;
+  visual?: {
+    kind: "bot-1" | "bot-2" | "bot-3";
+    scores?: Array<{ id: string; market: string; score: number | null; recommendation: string | null; biasRiskFlag: boolean }>;
+    redactions?: Array<Redaction | null>;
+    slots?: Array<{ candidateId: string; slotId: string; market: string; startsAt: string }>;
+    drafts?: Array<{ id: string; kind: string; candidateId: string; status: string }>;
+    flow?: ProcessFlowData;
+  };
   status: number;
 }
 
@@ -70,11 +95,6 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
     }
   }
 
-  const flow =
-    reply?.data && typeof reply.data === "object" && reply.data !== null && "branches" in reply.data
-      ? (reply.data as ProcessFlowData)
-      : null;
-
   return (
     <section className="panel console">
       <div className="panel-head">
@@ -90,13 +110,17 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
         {BOTS.map((item) => (
           <button
             key={item.id}
-            className={`btn ${botId === item.id ? "primary" : ""}`}
+            className={`bot-avatar-btn ${botId === item.id ? "active" : ""}`}
             onClick={() => {
               setBotId(item.id);
               setReply(null);
             }}
           >
-            {item.id === "bot-3" ? "Bot 3 · Read-only" : item.id.replace("bot-", "Bot ")} · {item.name}
+            <span className={`bot-avatar ${item.tone}`}>{item.badge}</span>
+            <span>
+              {item.id === "bot-3" ? "Bot 3 · Read-only" : item.id.replace("bot-", "Bot ")}
+              <small>{item.name}</small>
+            </span>
           </button>
         ))}
       </div>
@@ -125,18 +149,65 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
         </button>
       </form>
       {reply ? (
-        <article className="bot-reply">
+        <article className="bot-reply visual">
           <div className="row">
+            <span className={`bot-avatar ${bot.tone}`}>{bot.badge}</span>
             <strong>{reply.summary}</strong>
             <span className="muted">{reply.timestampCet}</span>
             {reply.readOnly ? <span className="pill info">READ-ONLY</span> : null}
           </div>
-          {reply.evidence.length > 0 ? (
-            <ul>
-              {reply.evidence.map((line) => (
-                <li key={line}>{line}</li>
+          {reply.visual?.kind === "bot-1" ? (
+            <>
+              <div className="score-strip">
+                {(reply.visual.scores ?? []).map((row) => (
+                  <div className="score-chip" key={row.id}>
+                    <ScoreGauge score={row.score} />
+                    <div>
+                      <strong>{row.id}</strong>
+                      <div className="hub-badge">{row.market}</div>
+                      {row.recommendation ? <span className="pill ok">{row.recommendation}</span> : null}
+                      {row.biasRiskFlag ? <span className="pill bad">BIAS_RISK_FLAG</span> : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {(reply.visual.redactions ?? []).map((redaction) =>
+                redaction ? <RedactionPanel key={redaction.candidateId} redaction={redaction} /> : null,
+              )}
+            </>
+          ) : null}
+          {reply.visual?.kind === "bot-2" ? (
+            <div className="slot-grid">
+              {(reply.visual.slots ?? []).map((slot) => (
+                <article className="slot-card" key={`${slot.candidateId}-${slot.slotId}`}>
+                  <strong>{slot.candidateId}</strong>
+                  <div className="hub-badge">{slot.market}</div>
+                  <div>{slot.slotId}</div>
+                  <div className="muted">{slot.startsAt}</div>
+                </article>
               ))}
-            </ul>
+              {(reply.visual.drafts ?? []).map((draft) => (
+                <article className="slot-card" key={draft.id}>
+                  <strong>
+                    {draft.kind} · {draft.candidateId}
+                  </strong>
+                  <span className="pill warn">{draft.status}</span>
+                </article>
+              ))}
+            </div>
+          ) : null}
+          {reply.visual?.kind === "bot-3" && reply.visual.flow ? (
+            <div className="mini-flow">
+              {reply.visual.flow.branches.map((branch) => (
+                <div className="mini-flow-row" key={branch.id}>
+                  <span>{branch.path === "CANONICAL" ? "Canonical" : branch.steps[0]?.label ?? branch.id}</span>
+                  <div className={`bar ${branch.path === "CANONICAL" ? "ok" : "bad"}`}>
+                    <span style={{ width: `${Math.min(branch.pct, 100)}%` }} />
+                  </div>
+                  <strong>{branch.pct}%</strong>
+                </div>
+              ))}
+            </div>
           ) : null}
           {reply.mutations.length > 0 ? (
             <p className="muted">State changes: {reply.mutations.join(" · ")}</p>
@@ -145,7 +216,7 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
           )}
         </article>
       ) : null}
-      {flow ? <ProcessFlow flow={flow} /> : null}
+      {reply?.visual?.kind === "bot-3" && reply.visual.flow ? <ProcessFlow flow={reply.visual.flow} /> : null}
     </section>
   );
 }

@@ -2,6 +2,7 @@ import { BOTS, REQUISITION } from "./constants";
 import { appendAudit, listAudit, verifyAuditChain } from "./audit";
 import { sql } from "./db";
 import { scoreProfile } from "./scoring";
+import { simulateFoundryAnonymize, type FoundryRedaction } from "./foundry";
 import { SEED_CANDIDATES, SEED_SLOTS } from "./seed-data";
 import type {
   AuditEvent,
@@ -37,7 +38,28 @@ function mapCandidate(row: Record<string, unknown>): CandidateRecord {
       ? parseJson(row.rubric_breakdown as CandidateRecord["rubricBreakdown"] | string)
       : null,
     screenedAt: row.screened_at ? new Date(String(row.screened_at)).toISOString() : null,
+    foundryRedaction: null,
   };
+}
+
+async function attachRedactions(candidates: CandidateRecord[]): Promise<CandidateRecord[]> {
+  if (candidates.length === 0) return candidates;
+  const rows = await sql<Record<string, unknown>>("select * from foundry_redactions");
+  const byId = new Map(
+    rows.map((row) => [
+      String(row.candidate_id),
+      {
+        candidateId: String(row.candidate_id),
+        endpoint: String(row.endpoint),
+        simulated: true as const,
+        latencyMs: Number(row.latency_ms),
+        redactionCount: Number(row.redaction_count),
+        rawInput: parseJson(row.raw_input as FoundryRedaction["rawInput"] | string),
+        redactedOutput: parseJson(row.redacted_output as Record<string, string> | string),
+      },
+    ]),
+  );
+  return candidates.map((candidate) => ({ ...candidate, foundryRedaction: byId.get(candidate.id) ?? null }));
 }
 
 function mapTask(row: Record<string, unknown>): TaskRecord {
@@ -116,6 +138,7 @@ async function seedIfEmpty(): Promise<void> {
 
 export async function resetDemo(actor = "TA Ops"): Promise<{ ok: true }> {
   await sql("delete from audit_log");
+  await sql("delete from foundry_redactions");
   await sql("delete from bot_console_log");
   await sql("delete from drafts");
   await sql("delete from tasks");
@@ -171,13 +194,15 @@ export async function resetDemo(actor = "TA Ops"): Promise<{ ok: true }> {
 export async function getCandidates(): Promise<CandidateRecord[]> {
   await ensureSeeded();
   const rows = await sql<Record<string, unknown>>("select * from candidates order by id asc");
-  return rows.map(mapCandidate);
+  return attachRedactions(rows.map(mapCandidate));
 }
 
 export async function getCandidate(id: string): Promise<CandidateRecord | null> {
   await ensureSeeded();
   const rows = await sql<Record<string, unknown>>("select * from candidates where id = $1", [id]);
-  return rows[0] ? mapCandidate(rows[0]) : null;
+  if (!rows[0]) return null;
+  const [candidate] = await attachRedactions([mapCandidate(rows[0])]);
+  return candidate;
 }
 
 export async function getTasks(): Promise<TaskRecord[]> {
@@ -227,6 +252,47 @@ export async function getBacklog() {
   };
 }
 
+export async function anonymizeCandidate(id: string, actor = "Bot 1 · TA Intake & Blind Screening") {
+  await ensureSeeded();
+  const candidate = await getCandidate(id);
+  if (!candidate) return { error: "CANDIDATE_NOT_FOUND", status: 404 as const };
+  const redaction = simulateFoundryAnonymize(id);
+  await sql(
+    `insert into foundry_redactions
+      (candidate_id, endpoint, simulated, latency_ms, redaction_count, raw_input, redacted_output)
+     values ($1,$2,true,$3,$4,$5::jsonb,$6::jsonb)
+     on conflict (candidate_id) do update set
+       endpoint = excluded.endpoint,
+       latency_ms = excluded.latency_ms,
+       redaction_count = excluded.redaction_count,
+       raw_input = excluded.raw_input,
+       redacted_output = excluded.redacted_output,
+       created_at = now()`,
+    [
+      id,
+      redaction.endpoint,
+      redaction.latencyMs,
+      redaction.redactionCount,
+      JSON.stringify(redaction.rawInput),
+      JSON.stringify(redaction.redactedOutput),
+    ],
+  );
+  const event = await appendAudit({
+    actor,
+    action: "AZURE_FOUNDRY_PII_REDACTION",
+    detail: `Simulated Azure AI Foundry PII anonymization for ${id}: ${redaction.redactionCount} fields redacted in ${redaction.latencyMs} ms.`,
+    payload: {
+      candidateId: id,
+      endpoint: redaction.endpoint,
+      simulated: true,
+      latencyMs: redaction.latencyMs,
+      redactionCount: redaction.redactionCount,
+      redactedOutput: redaction.redactedOutput,
+    },
+  });
+  return { redaction, audit: event, status: 200 as const };
+}
+
 export async function scoreCandidate(id: string, actor = "Bot 1 · TA Intake & Blind Screening") {
   await ensureSeeded();
   const candidate = await getCandidate(id);
@@ -234,6 +300,8 @@ export async function scoreCandidate(id: string, actor = "Bot 1 · TA Intake & B
   if (candidate.status === "NON_CANONICAL_BYPASS") {
     return { error: "CANDIDATE_QUARANTINED", status: 409 as const };
   }
+  const foundry = await anonymizeCandidate(id, actor);
+  if ("error" in foundry) return foundry;
   const result = scoreProfile(candidate.profile);
   const biasRiskFlag = candidate.protectedNotesExcluded.length > 0;
   const nextStatus =
@@ -260,10 +328,24 @@ export async function scoreCandidate(id: string, actor = "Bot 1 · TA Intake & B
       biasRiskFlag,
       protectedNotesExcluded: candidate.protectedNotesExcluded,
       zeroPii: true,
+      foundry: {
+        endpoint: foundry.redaction.endpoint,
+        simulated: true,
+        latencyMs: foundry.redaction.latencyMs,
+        redactionCount: foundry.redaction.redactionCount,
+      },
     },
   });
   const updated = await getCandidate(id);
-  return { candidate: updated, scoring: result, biasRiskFlag, audit: event, status: 200 as const };
+  return {
+    candidate: updated,
+    scoring: result,
+    biasRiskFlag,
+    foundry: foundry.redaction,
+    audit: event,
+    foundryAudit: foundry.audit,
+    status: 200 as const,
+  };
 }
 
 export async function createShortlistDraft(input: {
@@ -637,17 +719,23 @@ function buildProcessFlow(
     branches: [
       {
         id: "canonical",
-        label: "Canonical Path: Intake → Zero-PII Blind Screening → Human Approval Queue → Interview Draft / Approved",
+        label: "Canonical Path: Intake → Azure Foundry Zero-PII → Blind Screening → Human Approval → Ready",
         path: "CANONICAL",
         count: canonicalCandidates.length,
         pct: pct(canonicalCandidates.length, totalCases),
         steps: [
           { id: "intake", label: "Intake", count: canonicalCandidates.length, pct: pct(canonicalCandidates.length, totalCases) },
-          { id: "screening", label: "Zero-PII Blind Screening", count: screened, pct: pct(screened, totalCases) },
-          { id: "approval", label: "Human Approval Queue", count: inApproval, pct: pct(inApproval, totalCases) },
+          {
+            id: "foundry",
+            label: "Azure Foundry Zero-PII",
+            count: canonicalCandidates.filter((row) => row.foundryRedaction).length,
+            pct: pct(canonicalCandidates.filter((row) => row.foundryRedaction).length, totalCases),
+          },
+          { id: "screening", label: "Blind Screening", count: screened, pct: pct(screened, totalCases) },
+          { id: "approval", label: "Human Approval", count: inApproval, pct: pct(inApproval, totalCases) },
           {
             id: "interview",
-            label: "Interview Draft / Approved",
+            label: "Ready",
             count: interviewOrApproved,
             pct: pct(interviewOrApproved, totalCases),
           },

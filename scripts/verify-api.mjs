@@ -34,7 +34,11 @@ for (const id of ["CAND-101", "CAND-102", "CAND-104"]) {
   const scored = await req(`/api/candidates/${id}/score`, { method: "POST", body: "{}" });
   assert(scored.data.candidate.score === 100, `${id} expected 100`);
   assert(scored.data.candidate.recommendation === "STRONG_MATCH", `${id} expected STRONG_MATCH`);
+  assert(scored.data.foundry?.simulated === true, `${id} missing simulated Foundry metadata`);
+  assert(scored.data.candidate.foundryRedaction?.redactedOutput?.email === "[REDACTED_EMAIL]", `${id} email not redacted`);
 }
+const foundry104 = await req("/api/foundry/anonymize/CAND-104", { method: "POST", body: "{}" });
+assert(foundry104.data.redaction.redactedOutput.age === "[REDACTED_AGE]", "CAND-104 age not redacted");
 const cand104 = await req("/api/candidates/CAND-104");
 assert(cand104.data.candidate.biasRiskFlag === true, "CAND-104 should raise BIAS_RISK_FLAG");
 
@@ -121,6 +125,10 @@ const audit = await req("/api/audit");
 assert(
   audit.data.events.some((event) => event.detail.includes("OFF_PROCESS_CV_SUBMISSION")),
   "bypass must remain in audit log",
+);
+assert(
+  audit.data.events.some((event) => event.action === "AZURE_FOUNDRY_PII_REDACTION"),
+  "Foundry redaction missing from audit chain",
 );
 
 const verify = await req("/api/audit/verify", { method: "POST", body: "{}" });

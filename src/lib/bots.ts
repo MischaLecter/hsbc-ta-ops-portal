@@ -26,6 +26,14 @@ export interface BotCommandResult {
   evidence: string[];
   mutations: string[];
   data?: unknown;
+  visual?: {
+    kind: "bot-1" | "bot-2" | "bot-3";
+    scores?: Array<{ id: string; market: string; score: number | null; recommendation: string | null; biasRiskFlag: boolean }>;
+    redactions?: Array<NonNullable<Awaited<ReturnType<typeof getCandidate>>>["foundryRedaction"]>;
+    slots?: Array<{ candidateId: string; slotId: string; market: string; startsAt: string }>;
+    drafts?: Array<{ id: string; kind: string; candidateId: string; status: string }>;
+    flow?: unknown;
+  };
   status: number;
 }
 
@@ -83,6 +91,47 @@ export async function runBotCommand(botId: string, command: string, actor: strin
   else if (bot.id === "bot-2") result = await runBot2(bot, command, text, actor);
   else result = await runBot3(bot, command, text);
 
+  if (bot.id === "bot-1") {
+    const candidates = await getCandidates();
+    result.visual = {
+      kind: "bot-1",
+      scores: candidates.map((candidate) => ({
+        id: candidate.id,
+        market: candidate.market,
+        score: candidate.score,
+        recommendation: candidate.recommendation,
+        biasRiskFlag: candidate.biasRiskFlag,
+      })),
+      redactions: candidates.map((candidate) => candidate.foundryRedaction).filter(Boolean),
+    };
+  } else if (bot.id === "bot-2") {
+    const [drafts, slots, candidates] = await Promise.all([getDrafts(), getSlots(), getCandidates()]);
+    result.visual = {
+      kind: "bot-2",
+      drafts: drafts.map((draft) => ({
+        id: draft.id,
+        kind: draft.kind,
+        candidateId: draft.candidateId,
+        status: draft.status,
+      })),
+      slots: drafts
+        .filter((draft) => draft.kind === "SHORTLIST")
+        .map((draft) => {
+          const candidate = candidates.find((row) => row.id === draft.candidateId);
+          const slot = slots.find((row) => candidate?.market.includes(row.market)) ?? slots[0];
+          return {
+            candidateId: draft.candidateId,
+            slotId: slot?.id ?? "UNASSIGNED",
+            market: slot?.market ?? "EMEA",
+            startsAt: slot?.startsAt ?? "",
+          };
+        }),
+    };
+  } else {
+    const metrics = await getGovernanceMetrics();
+    result.visual = { kind: "bot-3", flow: metrics.processFlow };
+  }
+
   await logCommand(bot.id, command, readOnly, result);
   return result;
 }
@@ -100,7 +149,7 @@ async function runBot1(
     const pending = (await getCandidates()).filter((row) => row.score == null && row.status === "PENDING_SCREENING");
     for (const candidate of pending) {
       const scored = await scoreCandidate(candidate.id, "Bot 1 · TA Intake & Blind Screening");
-      if (!("error" in scored) && scored.candidate) {
+      if ("candidate" in scored && scored.candidate) {
         mutations.push(`Scored ${candidate.id} ${scored.candidate.score}/100 ${scored.candidate.recommendation}`);
         evidence.push(
           `${candidate.id}: ${scored.candidate.score}/100 ${scored.candidate.recommendation}${
@@ -109,15 +158,22 @@ async function runBot1(
         );
       }
     }
-    return done(bot, command, false, `Screened ${pending.length} pending candidate(s) on the Zero-PII rubric.`, evidence, mutations);
+    return done(
+      bot,
+      command,
+      false,
+      `Screened ${pending.length} pending candidate(s) on the Zero-PII rubric after simulated Azure AI Foundry redaction.`,
+      evidence,
+      mutations,
+    );
   }
 
   if (text.includes("cand-104") || text.includes("bias guardrail")) {
     const scored = await scoreCandidate("CAND-104", "Bot 1 · TA Intake & Blind Screening");
-    if ("error" in scored) {
-      return done(bot, command, false, `Could not screen CAND-104: ${scored.error}`, [], [], 409);
+    if (!("candidate" in scored) || !scored.candidate) {
+      return done(bot, command, false, "Could not screen CAND-104.", [], [], 409);
     }
-    evidence.push(`Score ${scored.candidate?.score}/100 ${scored.candidate?.recommendation}`);
+    evidence.push(`Score ${scored.candidate.score}/100 ${scored.candidate.recommendation}`);
     evidence.push("Protected-attribute note (age 56) excluded from the score.");
     evidence.push("BIAS_RISK_FLAG raised for human awareness only; no automated rejection.");
     return done(
@@ -155,13 +211,15 @@ async function runBot1(
   if (match) {
     const id = match[0].toUpperCase();
     const scored = await scoreCandidate(id, actor.startsWith("Bot") ? actor : "Bot 1 · TA Intake & Blind Screening");
-    if ("error" in scored) return done(bot, command, false, `Screening failed: ${scored.error}`, [], [], scored.status);
+    if (!("candidate" in scored) || !scored.candidate) {
+      return done(bot, command, false, "Screening failed.", [], [], 409);
+    }
     return done(
       bot,
       command,
       false,
-      `${id} scored ${scored.candidate?.score}/100 ${scored.candidate?.recommendation}.`,
-      [`Market ${scored.candidate?.market}`, `Bias flag: ${scored.candidate?.biasRiskFlag ? "yes" : "no"}`],
+      `${id} scored ${scored.candidate.score}/100 ${scored.candidate.recommendation}.`,
+      [`Market ${scored.candidate.market}`, `Bias flag: ${scored.candidate.biasRiskFlag ? "yes" : "no"}`],
       [`${id} screening record updated`],
     );
   }
