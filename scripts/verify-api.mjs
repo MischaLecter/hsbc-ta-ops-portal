@@ -111,6 +111,7 @@ const bot2Coord = await req("/api/bots/bot2/coordinate", {
 assert(bot2Coord.data.holds?.length === 3, "expected 3 provisional holds");
 assert(bot2Coord.data.holds.every((slot) => slot.status === "PROVISIONAL_HOLD"), "holds must be provisional");
 assert(bot2Coord.data.drafts?.length >= 1, "expected interview drafts");
+assert(bot2Coord.data.drafts.every((draft) => draft.candidateId !== "CAND-102"), "Madrid HM must not draft London-only CAND-102");
 assert(bot2Coord.data.drafts.every((draft) => draft.status === "PENDING_HUMAN_APPROVAL"), "drafts must stay pending");
 assert(bot2Coord.data.drafts.every((draft) => draft.dispatchStatus === "MANUAL_DISPATCH_PENDING"), "dispatch must stay manual");
 

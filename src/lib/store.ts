@@ -1105,7 +1105,9 @@ export async function coordinateBot2(hiringManagerInput: string, actor = "Bot 2 
     },
   });
 
-  const eligible = (await getCandidates()).filter((candidate) => candidate.recommendation === "STRONG_MATCH");
+  const eligible = (await getCandidates()).filter(
+    (candidate) => candidate.recommendation === "STRONG_MATCH" && candidate.market.includes(manager.hub),
+  );
   const drafts = [];
   for (const candidate of eligible) {
     const existing = (await getDrafts()).find(

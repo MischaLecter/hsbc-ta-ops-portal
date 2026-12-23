@@ -253,8 +253,13 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
               </div>
             </div>
           ) : null}
-          {reply.visual?.kind === "bot-2" ? (
-            <div className="slot-grid">
+          {reply.visual?.kind === "bot-2" && ((reply.visual.slots ?? []).length > 0 || (reply.visual.drafts ?? []).length > 0) ? (
+            <div className="slot-grid" style={{ marginTop: 12 }}>
+              {(reply.visual.drafts ?? []).length > 0 ? (
+                <div className="redact-label" style={{ gridColumn: "1 / -1" }}>
+                  Interview drafts · pending human approval
+                </div>
+              ) : null}
               {(reply.visual.slots ?? []).map((slot) => (
                 <article className="slot-card" key={`${slot.candidateId}-${slot.slotId}`}>
                   <strong>{slot.candidateId}</strong>

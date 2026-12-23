@@ -320,6 +320,8 @@ button { cursor: pointer; }
 .gauge span { font-size: 11px; color: var(--muted); font-weight: 700; }
 .hub-badge {
   display: inline-flex;
+  width: fit-content;
+  justify-self: start;
   background: #111827;
   color: #fff;
   border-radius: 999px;
