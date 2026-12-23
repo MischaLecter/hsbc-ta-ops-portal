@@ -8,10 +8,12 @@ import {
   getCandidate,
   getCandidates,
   getDrafts,
+  coordinateBot2,
   getGovernanceMetrics,
   getSlots,
   scoreCandidate,
 } from "./store";
+import { HIRING_MANAGERS } from "./hiring";
 import { verifyAuditChain } from "./audit";
 
 export type BotId = "bot-1" | "bot-2" | "bot-3";
@@ -33,7 +35,12 @@ export interface BotCommandResult {
     slots?: Array<{ candidateId: string; slotId: string; market: string; startsAt: string }>;
     drafts?: Array<{ id: string; kind: string; candidateId: string; status: string }>;
     flow?: unknown;
+    needsHiringManager?: boolean;
+    hiringManagers?: typeof HIRING_MANAGERS;
+    calendar?: unknown;
+    holds?: unknown;
   };
+  needsHiringManager?: boolean;
   status: number;
 }
 
@@ -67,7 +74,12 @@ async function logCommand(botId: string, command: string, readOnly: boolean, res
   );
 }
 
-export async function runBotCommand(botId: string, command: string, actor: string): Promise<BotCommandResult> {
+export async function runBotCommand(
+  botId: string,
+  command: string,
+  actor: string,
+  hiringManager?: string,
+): Promise<BotCommandResult> {
   await ensureSeeded();
   const bot = botById(botId);
   if (!bot) {
@@ -88,7 +100,7 @@ export async function runBotCommand(botId: string, command: string, actor: strin
   let result: BotCommandResult;
 
   if (bot.id === "bot-1") result = await runBot1(bot, command, text, actor);
-  else if (bot.id === "bot-2") result = await runBot2(bot, command, text, actor);
+  else if (bot.id === "bot-2") result = await runBot2(bot, command, text, actor, hiringManager);
   else result = await runBot3(bot, command, text);
 
   if (bot.id === "bot-1") {
@@ -105,29 +117,31 @@ export async function runBotCommand(botId: string, command: string, actor: strin
       redactions: candidates.map((candidate) => candidate.foundryRedaction).filter(Boolean),
     };
   } else if (bot.id === "bot-2") {
-    const [drafts, slots, candidates] = await Promise.all([getDrafts(), getSlots(), getCandidates()]);
-    result.visual = {
-      kind: "bot-2",
-      drafts: drafts.map((draft) => ({
-        id: draft.id,
-        kind: draft.kind,
-        candidateId: draft.candidateId,
-        status: draft.status,
-      })),
-      slots: drafts
-        .filter((draft) => draft.kind === "SHORTLIST")
-        .map((draft) => {
-          const candidate = candidates.find((row) => row.id === draft.candidateId);
-          const slot = slots.find((row) => candidate?.market.includes(row.market)) ?? slots[0];
-          return {
-            candidateId: draft.candidateId,
-            slotId: slot?.id ?? "UNASSIGNED",
-            market: slot?.market ?? "EMEA",
-            startsAt: slot?.startsAt ?? "",
-          };
-        }),
-    };
-  } else {
+    if (!result.visual) {
+      const [drafts, slots, candidates] = await Promise.all([getDrafts(), getSlots(), getCandidates()]);
+      result.visual = {
+        kind: "bot-2",
+        drafts: drafts.map((draft) => ({
+          id: draft.id,
+          kind: draft.kind,
+          candidateId: draft.candidateId,
+          status: draft.status,
+        })),
+        slots: drafts
+          .filter((draft) => draft.kind === "SHORTLIST")
+          .map((draft) => {
+            const candidate = candidates.find((row) => row.id === draft.candidateId);
+            const slot = slots.find((row) => candidate?.market.includes(row.market)) ?? slots[0];
+            return {
+              candidateId: draft.candidateId,
+              slotId: slot?.id ?? "UNASSIGNED",
+              market: slot?.market ?? "EMEA",
+              startsAt: slot?.startsAt ?? "",
+            };
+          }),
+      };
+    }
+  } else if (bot.id === "bot-3") {
     const metrics = await getGovernanceMetrics();
     result.visual = { kind: "bot-3", flow: metrics.processFlow };
   }
@@ -235,12 +249,69 @@ async function runBot1(
   );
 }
 
+function isCoordinateCommand(text: string): boolean {
+  return (
+    text.includes("coordinate") ||
+    text.includes("hold slot") ||
+    text.includes("interview") ||
+    text.includes("match")
+  );
+}
+
 async function runBot2(
   bot: (typeof BOTS)[number],
   command: string,
   text: string,
   actor: string,
+  hiringManager?: string,
 ): Promise<BotCommandResult> {
+  if (isCoordinateCommand(text) || hiringManager) {
+    if (!hiringManager) {
+      const result = done(
+        bot,
+        command,
+        false,
+        "Who is the Hiring Manager for this interview coordination? Choose a hub lead or type a name.",
+        HIRING_MANAGERS.map((manager) => `${manager.name} — ${manager.title}`),
+        [],
+      );
+      result.needsHiringManager = true;
+      result.visual = { kind: "bot-2", needsHiringManager: true, hiringManagers: HIRING_MANAGERS };
+      return result;
+    }
+    const coordinated = await coordinateBot2(hiringManager, "Bot 2 · TA Coordinator & Hiring Ops");
+    if ("error" in coordinated) {
+      return done(bot, command, false, `Could not coordinate interviews: ${coordinated.error}`, [], [], coordinated.status);
+    }
+    const result = done(
+      bot,
+      command,
+      false,
+      `Looked up ${coordinated.hiringManager.name}'s simulated calendar, placed 3 PROVISIONAL_HOLD slots, and created ${coordinated.drafts.length} interview draft(s) for human approval. Nothing was sent.`,
+      [
+        `${coordinated.hiringManager.name} · ${coordinated.hiringManager.title}`,
+        ...coordinated.holds.map((slot) => `${slot.label} ${slot.timezoneLabel} · PROVISIONAL_HOLD`),
+        ...coordinated.drafts.map((draft) => `${draft.id} · ${draft.candidateId} · ${draft.status}`),
+      ],
+      [
+        `Held ${coordinated.holds.length} slots`,
+        `Created ${coordinated.drafts.length} interview drafts`,
+      ],
+    );
+    result.visual = {
+      kind: "bot-2",
+      calendar: coordinated.calendar,
+      holds: coordinated.holds,
+      drafts: coordinated.drafts.map((draft) => ({
+        id: draft.id,
+        kind: draft.kind,
+        candidateId: draft.candidateId,
+        status: draft.status,
+      })),
+    };
+    return result;
+  }
+
   if (text.includes("pending approval") || text.includes("approval queue")) {
     const drafts = (await getDrafts()).filter((draft) => draft.status === "PENDING_HUMAN_APPROVAL");
     return done(

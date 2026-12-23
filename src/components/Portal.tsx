@@ -6,7 +6,7 @@ import { ProcessFlow, type ProcessFlowData } from "./ProcessFlow";
 import { RedactionPanel } from "./RedactionPanel";
 import { ScoreGauge } from "./ScoreGauge";
 
-type TabId = "backlog" | "screening" | "approvals" | "governance" | "console";
+type TabId = "manual" | "backlog" | "screening" | "approvals" | "governance" | "console";
 
 interface Candidate {
   id: string;
@@ -94,6 +94,7 @@ interface LedgerRow {
 }
 
 const TABS: Array<{ id: TabId; label: string }> = [
+  { id: "manual", label: "Today's Manual Process" },
   { id: "backlog", label: "Live Backlog" },
   { id: "screening", label: "Blind Screening" },
   { id: "approvals", label: "Human Approval Queue" },
@@ -122,7 +123,8 @@ function pillClass(status: string): string {
 }
 
 export function Portal() {
-  const [tab, setTab] = useState<TabId>("backlog");
+  const [tab, setTab] = useState<TabId>("manual");
+  const [manualStep, setManualStep] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "bad" | "info"; text: string } | null>(null);
@@ -290,6 +292,84 @@ export function Portal() {
       <main className="main">
         {notice ? <div className={`notice ${notice.tone}`}>{notice.text}</div> : null}
         {loading ? <div className="panel">Loading simulated TA operations…</div> : null}
+
+        {!loading && tab === "manual" ? (
+          <section className="panel manual-landing">
+            <div className="panel-head">
+              <div>
+                <h2>Today&apos;s Manual Process · Before Grok Bot</h2>
+                <p className="muted">
+                  Simulated view of the current HSBC Retail Bank EMEA TA workflow. No real candidate PII is used.
+                </p>
+              </div>
+              <button className="btn primary launch-cta" onClick={() => setTab("backlog")}>
+                Launch Grok Bot Live Portal →
+              </button>
+            </div>
+
+            <div className="contrast-bar">
+              <article className="contrast-card today">
+                <div className="label">Today</div>
+                <strong>~45 min/candidate</strong>
+                <p>High PII &amp; Bias Risk · 0% Bypass Visibility</p>
+              </article>
+              <article className="contrast-card future">
+                <div className="label">With Grok Bot Team Bots</div>
+                <strong>&lt; 3 min/candidate</strong>
+                <p>Azure Foundry Zero-PII · 100% Human-in-the-Loop &amp; SHA-256 Audit</p>
+              </article>
+            </div>
+
+            <div className="manual-steps">
+              {[
+                {
+                  title: "Raw CVs via Email & Legacy ATS",
+                  pain: "Unredacted PII exposed, manual downloads.",
+                  detail: "Recruiters open inbox attachments and a legacy ATS with no modern API. Names, emails, phones, and addresses sit in the clear.",
+                },
+                {
+                  title: "Manual Spreadsheet Rubric Scoring",
+                  pain: "~25 min/CV, inconsistent criteria, unconscious bias exposure.",
+                  detail: "Each CV is scored by hand in a spreadsheet. Criteria drift between recruiters, and protected attributes remain visible.",
+                },
+                {
+                  title: "Back-and-Forth Calendar Ping-Pong",
+                  pain: "6–10 emails/Slack pings with Madrid & London Hiring Managers to find 3 slots.",
+                  detail: "Coordinators chase availability across hubs. Slots are not held, and candidates wait while threads stall.",
+                },
+                {
+                  title: "Zero Governance Visibility",
+                  pain: "Off-process CV bypasses invisible, no SHA-256 audit trail, 5-day SLA breached.",
+                  detail: "A Hiring Manager can forward a raw CV off-process. There is no sealed audit chain and the 5-business-day SLA slips.",
+                },
+              ].map((step, index) => (
+                <article className={`manual-step ${manualStep === index ? "active" : ""} ${manualStep > index ? "done" : ""}`} key={step.title}>
+                  <div className="manual-step-num">{index + 1}</div>
+                  <div>
+                    <h3>{step.title}</h3>
+                    <p className="pain">{step.pain}</p>
+                    {manualStep === index ? <p>{step.detail}</p> : null}
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            <div className="row" style={{ marginTop: 14 }}>
+              <button className="btn" disabled={manualStep === 0} onClick={() => setManualStep((step) => Math.max(0, step - 1))}>
+                Previous step
+              </button>
+              <button
+                className="btn primary"
+                onClick={() => setManualStep((step) => (step >= 3 ? 0 : step + 1))}
+              >
+                {manualStep >= 3 ? "Replay 1 Candidate Manually" : "Run 1 Candidate Manually"}
+              </button>
+              <button className="btn primary launch-cta" onClick={() => setTab("backlog")}>
+                Launch Grok Bot Live Portal →
+              </button>
+            </div>
+          </section>
+        ) : null}
 
         {!loading && tab === "backlog" ? (
           <>

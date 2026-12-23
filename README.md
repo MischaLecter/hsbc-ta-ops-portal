@@ -40,4 +40,5 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000). Local development uses PGli
 - `GET /api/governance/ledger`
 - `GET /api/governance/export?format=json|csv`
 - `POST /api/bots/command`
+- `POST /api/bots/bot2/coordinate`
 - `POST /api/reset`

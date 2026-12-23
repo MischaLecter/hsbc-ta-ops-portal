@@ -3,6 +3,7 @@ import { appendAudit, listAudit, verifyAuditChain } from "./audit";
 import { sql } from "./db";
 import { scoreProfile } from "./scoring";
 import { simulateFoundryAnonymize, type FoundryRedaction } from "./foundry";
+import { calendarFor, resolveHiringManager, type CalendarSlotView, type HiringManager } from "./hiring";
 import { SEED_CANDIDATES, SEED_SLOTS } from "./seed-data";
 import type {
   AuditEvent,
@@ -138,6 +139,7 @@ async function seedIfEmpty(): Promise<void> {
 
 export async function resetDemo(actor = "TA Ops"): Promise<{ ok: true }> {
   await sql("delete from audit_log");
+  await sql("delete from calendar_holds");
   await sql("delete from foundry_redactions");
   await sql("delete from bot_console_log");
   await sql("delete from drafts");
@@ -1065,3 +1067,101 @@ export function reportToCsv(report: Awaited<ReturnType<typeof exportAuditReport>
 function csv(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;
 }
+
+export async function coordinateBot2(hiringManagerInput: string, actor = "Bot 2 · TA Coordinator & Hiring Ops") {
+  await ensureSeeded();
+  const manager = resolveHiringManager(hiringManagerInput);
+  if (!manager) return { error: "HIRING_MANAGER_NOT_FOUND", status: 404 as const };
+
+  const calendar = calendarFor(manager);
+  const free = calendar.filter((slot) => slot.status === "FREE").slice(0, 3);
+  if (free.length < 3) return { error: "NOT_ENOUGH_FREE_SLOTS", status: 409 as const };
+
+  await sql("delete from calendar_holds where hiring_manager_id = $1", [manager.id]);
+  const holds = [];
+  for (const slot of free) {
+    const id = `HOLD-${slot.id}`;
+    await sql(
+      `insert into calendar_holds
+        (id, hiring_manager_id, hiring_manager_name, slot_id, hub, starts_at, ends_at, timezone_label, status, simulated)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,'PROVISIONAL_HOLD',true)`,
+      [id, manager.id, manager.name, slot.id, manager.hub, slot.startsAt, slot.endsAt, slot.timezoneLabel],
+    );
+    slot.status = "PROVISIONAL_HOLD";
+    holds.push({ ...slot, holdId: id, status: "PROVISIONAL_HOLD" as const });
+  }
+
+  const holdAudit = await appendAudit({
+    actor,
+    action: "CALENDAR_PROVISIONAL_HOLD",
+    detail: `Simulated provisional holds placed for ${manager.name} (${manager.hub}): ${holds.map((slot) => slot.id).join(", ")}.`,
+    payload: {
+      hiringManagerId: manager.id,
+      hiringManagerName: manager.name,
+      hub: manager.hub,
+      holds: holds.map((slot) => slot.id),
+      status: "PROVISIONAL_HOLD",
+      simulated: true,
+    },
+  });
+
+  const eligible = (await getCandidates()).filter((candidate) => candidate.recommendation === "STRONG_MATCH");
+  const drafts = [];
+  for (const candidate of eligible) {
+    const existing = (await getDrafts()).find(
+      (draft) => draft.kind === "INTERVIEW" && draft.candidateId === candidate.id && draft.status === "PENDING_HUMAN_APPROVAL",
+    );
+    if (existing) {
+      drafts.push(existing);
+      continue;
+    }
+    const id = `IV-${candidate.id}-${Date.now().toString(36).toUpperCase()}`;
+    const payload = {
+      candidateId: candidate.id,
+      hiringManager: manager,
+      offeredSlots: holds,
+      interviewKit: [
+        "Confirm market coverage and relationship-book examples",
+        "Probe regulatory ownership with anonymised scenarios",
+        "Do not discuss protected attributes",
+      ],
+      externalDispatch: "MANUAL_ONLY",
+    };
+    await sql(
+      `insert into drafts (id, kind, candidate_id, status, payload, dispatch_status)
+       values ($1,'INTERVIEW',$2,'PENDING_HUMAN_APPROVAL',$3::jsonb,'MANUAL_DISPATCH_PENDING')`,
+      [id, candidate.id, JSON.stringify(payload)],
+    );
+    await sql(`update candidates set status = 'INTERVIEW_DRAFT_PENDING', updated_at = now() where id = $1`, [candidate.id]);
+    await sql(
+      `update tasks set stage = 'HUMAN_APPROVAL', title = $2, owner_bot = 'Bot 2 · TA Coordinator & Hiring Ops', updated_at = now()
+        where candidate_id = $1`,
+      [candidate.id, `Human sign-off for interview draft ${id}`],
+    );
+    await appendAudit({
+      actor,
+      action: "INTERVIEW_DRAFT_CREATED",
+      detail: `Interview invitation draft ${id} for ${candidate.id} offers 3 provisionally held slots with ${manager.name}. Pending human approval; invite not sent.`,
+      payload: {
+        draftId: id,
+        candidateId: candidate.id,
+        hiringManagerId: manager.id,
+        offeredSlots: holds.map((slot) => slot.id),
+        dispatch: "MANUAL_ONLY",
+      },
+    });
+    const created = (await getDrafts()).find((row) => row.id === id);
+    if (created) drafts.push(created);
+  }
+
+  return {
+    hiringManager: manager,
+    calendar,
+    holds,
+    drafts,
+    holdAudit,
+    status: 200 as const,
+  };
+}
+
+export type { CalendarSlotView, HiringManager };

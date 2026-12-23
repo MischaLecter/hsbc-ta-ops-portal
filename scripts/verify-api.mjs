@@ -96,6 +96,24 @@ const bot1 = await req("/api/bots/command", {
 });
 assert(bot1.data.ok === true, "bot 1 command failed");
 
+const bot2Ask = await req("/api/bots/command", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ botId: "bot-2", command: "Coordinate interviews & hold slots" }),
+});
+assert(bot2Ask.data.needsHiringManager === true, "bot 2 should ask for hiring manager first");
+
+const bot2Coord = await req("/api/bots/bot2/coordinate", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ hiringManager: "Elena Morales" }),
+});
+assert(bot2Coord.data.holds?.length === 3, "expected 3 provisional holds");
+assert(bot2Coord.data.holds.every((slot) => slot.status === "PROVISIONAL_HOLD"), "holds must be provisional");
+assert(bot2Coord.data.drafts?.length >= 1, "expected interview drafts");
+assert(bot2Coord.data.drafts.every((draft) => draft.status === "PENDING_HUMAN_APPROVAL"), "drafts must stay pending");
+assert(bot2Coord.data.drafts.every((draft) => draft.dispatchStatus === "MANUAL_DISPATCH_PENDING"), "dispatch must stay manual");
+
 const bot3 = await req("/api/bots/command", {
   method: "POST",
   headers: { "content-type": "application/json" },

@@ -15,6 +15,7 @@ export async function POST(request: Request) {
   const botId = typeof body.botId === "string" ? body.botId : "";
   const command = typeof body.command === "string" ? body.command : "";
   if (!botId || !command.trim()) return json({ ok: false, error: "BOT_ID_AND_COMMAND_REQUIRED" }, 400);
-  const result = await runBotCommand(botId, command, viewerActor(identity));
+  const hiringManager = typeof body.hiringManager === "string" ? body.hiringManager : undefined;
+  const result = await runBotCommand(botId, command, viewerActor(identity), hiringManager);
   return json(result, result.status);
 }

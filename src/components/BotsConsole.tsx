@@ -23,6 +23,7 @@ const BOTS = [
     badge: "B2",
     tone: "bot2",
     prompts: [
+      "Coordinate interviews & hold slots",
       "Match shortlisted candidates to Madrid/London slots",
       "Create human-approval interview drafts",
       "Show pending approval queue",
@@ -66,7 +67,12 @@ interface BotReply {
     slots?: Array<{ candidateId: string; slotId: string; market: string; startsAt: string }>;
     drafts?: Array<{ id: string; kind: string; candidateId: string; status: string }>;
     flow?: ProcessFlowData;
+    needsHiringManager?: boolean;
+    hiringManagers?: Array<{ id: string; name: string; title: string; hub: string; timezoneLabel: string }>;
+    calendar?: Array<{ id: string; label: string; timezoneLabel: string; status: string }>;
+    holds?: Array<{ id: string; label: string; timezoneLabel: string; status: string }>;
   };
+  needsHiringManager?: boolean;
   status: number;
 }
 
@@ -75,13 +81,49 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
   const [command, setCommand] = useState("");
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState<BotReply | null>(null);
+  const [awaitingManager, setAwaitingManager] = useState(false);
   const bot = BOTS.find((item) => item.id === botId)!;
 
-  async function send(nextCommand: string) {
+  async function send(nextCommand: string, hiringManager?: string) {
     const text = nextCommand.trim();
-    if (!text) return;
+    if (!text && !hiringManager) return;
     setBusy(true);
     try {
+      if (hiringManager) {
+        const response = await fetch("/api/bots/bot2/coordinate", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ hiringManager }),
+        });
+        const data = (await response.json()) as {
+          ok: boolean;
+          error?: string;
+          hiringManager?: { name: string; title: string };
+          calendar?: BotReply["visual"] extends { calendar?: infer C } ? C : never;
+          holds?: BotReply["visual"] extends { holds?: infer H } ? H : never;
+          drafts?: Array<{ id: string; kind: string; candidateId: string; status: string }>;
+        };
+        setReply({
+          ok: response.ok,
+          summary: response.ok
+            ? `Looked up ${data.hiringManager?.name}'s simulated calendar, placed 3 PROVISIONAL_HOLD slots, and created ${data.drafts?.length ?? 0} interview draft(s) for human approval. Nothing was sent.`
+            : data.error ?? "Coordination failed",
+          timestampCet: new Date().toLocaleString("en-GB", { timeZone: "Europe/Madrid" }) + " CET",
+          evidence: [],
+          mutations: response.ok ? ["Calendar holds sealed", "Interview drafts queued for human approval"] : [],
+          readOnly: false,
+          visual: {
+            kind: "bot-2",
+            calendar: data.calendar,
+            holds: data.holds,
+            drafts: data.drafts,
+          },
+          status: response.status,
+        });
+        setAwaitingManager(false);
+        await onMutated();
+        return;
+      }
       const response = await fetch("/api/bots/command", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -89,6 +131,7 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
       });
       const data = (await response.json()) as BotReply;
       setReply({ ...data, status: response.status });
+      setAwaitingManager(Boolean(data.needsHiringManager || data.visual?.needsHiringManager));
       await onMutated();
     } finally {
       setBusy(false);
@@ -114,6 +157,7 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
             onClick={() => {
               setBotId(item.id);
               setReply(null);
+              setAwaitingManager(false);
             }}
           >
             <span className={`bot-avatar ${item.tone}`}>{item.badge}</span>
@@ -135,13 +179,14 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
         className="console-form"
         onSubmit={(event) => {
           event.preventDefault();
-          void send(command);
+          if (awaitingManager) void send(command, command);
+          else void send(command);
         }}
       >
         <input
           value={command}
           onChange={(event) => setCommand(event.target.value)}
-          placeholder={`Ask ${bot.name}…`}
+          placeholder={awaitingManager ? "Type a Hiring Manager name…" : `Ask ${bot.name}…`}
           aria-label="Bot command"
         />
         <button className="btn primary" disabled={busy} type="submit">
@@ -175,6 +220,38 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
                 redaction ? <RedactionPanel key={redaction.candidateId} redaction={redaction} /> : null,
               )}
             </>
+          ) : null}
+          {reply.visual?.kind === "bot-2" && (reply.needsHiringManager || reply.visual.needsHiringManager) ? (
+            <div className="hm-grid">
+              {(reply.visual.hiringManagers ?? []).map((manager) => (
+                <button
+                  key={manager.id}
+                  className="hm-card"
+                  disabled={busy}
+                  onClick={() => send(manager.name, manager.name)}
+                >
+                  <strong>{manager.name}</strong>
+                  <span>{manager.title}</span>
+                  <span className="hub-badge">{manager.hub}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {reply.visual?.kind === "bot-2" && reply.visual.calendar ? (
+            <div className="calendar-card">
+              <div className="redact-label">Simulated Hiring Manager calendar · busy vs free</div>
+              <div className="calendar-grid">
+                {reply.visual.calendar.map((slot) => (
+                  <div className={`calendar-slot ${slot.status.toLowerCase()}`} key={slot.id}>
+                    <strong>{slot.label}</strong>
+                    <span>{slot.timezoneLabel}</span>
+                    <span className={`pill ${slot.status === "BUSY" ? "bad" : slot.status === "PROVISIONAL_HOLD" ? "warn" : "ok"}`}>
+                      {slot.status === "PROVISIONAL_HOLD" ? "PROVISIONAL_HOLD · Simulated" : slot.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
           ) : null}
           {reply.visual?.kind === "bot-2" ? (
             <div className="slot-grid">

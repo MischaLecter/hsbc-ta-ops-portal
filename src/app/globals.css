@@ -396,6 +396,67 @@ button { cursor: pointer; }
 .svg-flow-wrap { overflow-x: auto; }
 .svg-flow { width: 100%; min-width: 760px; height: auto; background: #f8fafc; border-radius: 14px; }
 .visual-bars .bar { margin-top: 6px; }
+.hm-grid, .calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-top: 12px;
+}
+.hm-card, .calendar-slot {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  background: #fff;
+}
+.hm-card:hover { border-color: var(--hsbc-red); }
+.calendar-card { margin-top: 12px; }
+.calendar-slot.busy { background: #fff1f2; }
+.calendar-slot.free { background: #ecfdf5; }
+.calendar-slot.provisional_hold { background: #fffbeb; }
+.contrast-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 8px 0 16px;
+}
+.contrast-card {
+  border-radius: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+}
+.contrast-card.today { background: #fff1f2; border-color: #fecaca; }
+.contrast-card.future { background: #ecfdf5; border-color: #a7f3d0; }
+.contrast-card strong { display: block; font-size: 22px; margin: 6px 0; }
+.contrast-card p { margin: 0; color: var(--slate); }
+.manual-steps { display: grid; gap: 10px; }
+.manual-step {
+  display: grid;
+  grid-template-columns: 42px 1fr;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px;
+  background: #fff;
+}
+.manual-step.active { border-color: var(--hsbc-red); box-shadow: 0 0 0 2px #fecaca; }
+.manual-step.done { background: #f8fafc; }
+.manual-step-num {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #111827;
+  color: #fff;
+  font-weight: 800;
+}
+.manual-step.active .manual-step-num { background: var(--hsbc-red); }
+.manual-step h3 { margin: 0 0 4px; font-size: 16px; }
+.manual-step .pain { margin: 0; color: #9f1239; font-weight: 700; }
+.launch-cta { font-size: 15px; }
 
 @media (max-width: 980px) {
   .topbar-inner, .req-card, .bot-strip, .kpi-grid { grid-template-columns: 1fr; display: grid; }
@@ -406,7 +467,7 @@ button { cursor: pointer; }
   .tabs { padding-bottom: 2px; }
   .panel-head { flex-direction: column; }
   .btn { white-space: normal; text-align: left; }
-  .flow-grid, .breakdown-grid, .visual-card-grid, .score-strip, .slot-grid, .redact-panel { grid-template-columns: 1fr; }
+  .flow-grid, .breakdown-grid, .visual-card-grid, .score-strip, .slot-grid, .redact-panel, .hm-grid, .calendar-grid, .contrast-bar { grid-template-columns: 1fr; }
   .console-form { flex-direction: column; }
   .candidate-visual-head { flex-direction: column; }
   .scroll-hint { display: block; }
