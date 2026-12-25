@@ -3,6 +3,7 @@ export const EMEA_HUBS = ["London", "Madrid", "Paris", "Frankfurt", "Zurich", "D
 export const ENTERPRISE_TOTALS = {
   openRequisitions: 48,
   activeCandidates: 1420,
+  q1Hires: "140+",
   departments: 6,
   hubs: 6,
   recruiterHoursLostPerQuarter: 1065,

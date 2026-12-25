@@ -254,13 +254,13 @@ export function Portal() {
       <section className="req-strip">
         <div className="req-card">
           <div>
-            <span>Reference requisition</span>
+            <span>Live Demo Spotlight · 1 of 48 reqs</span>
             <strong>REQ-EMEA-2026-401</strong>
             <div className="muted">Retail Banking Relationship Manager — Madrid & London</div>
           </div>
           <div>
             <span>Q1 hires</span>
-            <strong>12</strong>
+            <strong>140+</strong>
           </div>
           <div>
             <span>SLA</span>
@@ -313,7 +313,7 @@ export function Portal() {
               <div>
                 <h2>Today&apos;s Manual Process · Before Grok Bot</h2>
                 <p className="muted">
-                  Simulated enterprise baseline: 48 active requisitions, 1,420+ candidates/quarter, 6 departments, 6 EMEA hubs
+                  Simulated enterprise baseline: 48 active requisitions, 140+ Q1 hires, 1,420+ candidates/quarter, 6 departments, 6 EMEA hubs
                   (London, Madrid, Paris, Frankfurt, Zurich, Dubai). About 1,065 recruiter hours/quarter are lost to manual PII
                   handling, spreadsheet rubric drift, and calendar ping-pong, with 0% bypass visibility.
                 </p>
@@ -325,6 +325,7 @@ export function Portal() {
 
             <div className="enterprise-strip">
               <article><strong>48</strong><span>Active requisitions</span></article>
+              <article><strong>140+</strong><span>Q1 hires</span></article>
               <article><strong>1,420+</strong><span>Candidates / quarter</span></article>
               <article><strong>6</strong><span>Departments</span></article>
               <article><strong>6</strong><span>EMEA hubs</span></article>
@@ -402,7 +403,7 @@ export function Portal() {
               <div className="panel-head">
                 <div>
                   <h2>Enterprise EMEA Portfolio Summary</h2>
-                  <p className="muted">48 open requisitions · 1,420 active candidates · 6 departments · 6 hubs. Simulated and anonymized.</p>
+                  <p className="muted">48 open requisitions · 140+ Q1 hires · 1,420 active candidates · 6 departments · 6 hubs. Simulated and anonymized.</p>
                 </div>
                 <button
                   className={`btn ${spotlightOnly ? "primary" : ""}`}
@@ -411,7 +412,7 @@ export function Portal() {
                     setReqFilter("ALL");
                   }}
                 >
-                  Live Demo Spotlight: REQ-EMEA-2026-401
+                  Live Demo Spotlight · 1 of 48 reqs: REQ-EMEA-2026-401
                 </button>
               </div>
               <div className="dept-bars">

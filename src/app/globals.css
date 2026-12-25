@@ -459,7 +459,8 @@ button { cursor: pointer; }
 .manual-step h3 { margin: 0 0 4px; font-size: 16px; }
 .manual-step .pain { margin: 0; color: #9f1239; font-weight: 700; }
 .launch-cta { font-size: 15px; }
-.enterprise-strip, .dept-bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+.enterprise-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+.dept-bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
 .enterprise-strip article, .dept-bar {
   border: 1px solid var(--line);
   border-radius: 12px;

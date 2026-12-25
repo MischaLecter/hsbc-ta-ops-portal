@@ -1,7 +1,7 @@
 export const REQUISITION = {
   id: "REQ-EMEA-2026-401",
   title: "Retail Banking Relationship Manager — Madrid & London",
-  q1Hires: 12,
+  spotlightLabel: "Live Demo Spotlight · 1 of 48 reqs",
   slaBusinessDays: 5,
   markets: ["Madrid", "London"],
 };
