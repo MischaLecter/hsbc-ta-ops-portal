@@ -154,7 +154,20 @@ export function Portal() {
       byActor: {} as Record<string, number>,
     },
     processFlow: null as ProcessFlowData | null,
+    enterpriseCases: 1420,
+    departmentCompliance: [] as Array<{ departmentId: string; department: string; canonicalPct: number; bypassCount: number; candidates: number }>,
   });
+  const [enterprise, setEnterprise] = useState<{
+    totals: { openRequisitions: number; activeCandidates: number; departments: number; hubs: number };
+    hubs: string[];
+    departments: Array<{ id: string; name: string; openReqs: number; candidates: number }>;
+    requisitions: Array<{ id: string; title: string; departmentId: string; department: string; hub: string; hiringManager: string; slaStatus: string; candidateCount: number; spotlight?: boolean }>;
+    candidates: Array<{ id: string; requisitionId: string; departmentId: string; hub: string; roleTitle: string; status: string; score: number | null }>;
+  } | null>(null);
+  const [deptFilter, setDeptFilter] = useState("ALL");
+  const [hubFilter, setHubFilter] = useState("ALL");
+  const [reqFilter, setReqFilter] = useState("ALL");
+  const [spotlightOnly, setSpotlightOnly] = useState(false);
   const [bypasses, setBypasses] = useState<Bypass[]>([]);
   const [ledger, setLedger] = useState<LedgerRow[]>([]);
   const [ledgerFilter, setLedgerFilter] = useState<"ALL" | "CANONICAL" | "DEVIATION">("ALL");
@@ -162,7 +175,7 @@ export function Portal() {
 
   const refresh = useCallback(async () => {
     const [backlog, draftRes, slotRes, auditRes, govRes] = await Promise.all([
-      api<{ kpis: typeof kpis; tasks: Task[]; candidates: Candidate[] }>("/api/backlog"),
+      api<{ kpis: typeof kpis; tasks: Task[]; candidates: Candidate[]; enterprise: typeof enterprise }>("/api/backlog"),
       api<{ drafts: Draft[] }>("/api/drafts"),
       api<{ slots: Slot[] }>("/api/interview-slots"),
       api<{ events: AuditEvent[]; verification: { valid: boolean } }>("/api/audit"),
@@ -171,6 +184,7 @@ export function Portal() {
     setKpis(backlog.data.kpis);
     setTasks(backlog.data.tasks);
     setCandidates(backlog.data.candidates);
+    setEnterprise(backlog.data.enterprise);
     setDrafts(draftRes.data.drafts);
     setSlots(slotRes.data.slots);
     setEvents(auditRes.data.events);
@@ -299,12 +313,23 @@ export function Portal() {
               <div>
                 <h2>Today&apos;s Manual Process · Before Grok Bot</h2>
                 <p className="muted">
-                  Simulated view of the current HSBC Retail Bank EMEA TA workflow. No real candidate PII is used.
+                  Simulated enterprise baseline: 48 active requisitions, 1,420+ candidates/quarter, 6 departments, 6 EMEA hubs
+                  (London, Madrid, Paris, Frankfurt, Zurich, Dubai). About 1,065 recruiter hours/quarter are lost to manual PII
+                  handling, spreadsheet rubric drift, and calendar ping-pong, with 0% bypass visibility.
                 </p>
               </div>
               <button className="btn primary launch-cta" onClick={() => setTab("backlog")}>
                 Launch Grok Bot Live Portal →
               </button>
+            </div>
+
+            <div className="enterprise-strip">
+              <article><strong>48</strong><span>Active requisitions</span></article>
+              <article><strong>1,420+</strong><span>Candidates / quarter</span></article>
+              <article><strong>6</strong><span>Departments</span></article>
+              <article><strong>6</strong><span>EMEA hubs</span></article>
+              <article><strong>~1,065</strong><span>Recruiter hours lost / quarter</span></article>
+              <article><strong>0%</strong><span>Bypass visibility today</span></article>
             </div>
 
             <div className="contrast-bar">
@@ -373,6 +398,111 @@ export function Portal() {
 
         {!loading && tab === "backlog" ? (
           <>
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h2>Enterprise EMEA Portfolio Summary</h2>
+                  <p className="muted">48 open requisitions · 1,420 active candidates · 6 departments · 6 hubs. Simulated and anonymized.</p>
+                </div>
+                <button
+                  className={`btn ${spotlightOnly ? "primary" : ""}`}
+                  onClick={() => {
+                    setSpotlightOnly((value) => !value);
+                    setReqFilter("ALL");
+                  }}
+                >
+                  Live Demo Spotlight: REQ-EMEA-2026-401
+                </button>
+              </div>
+              <div className="dept-bars">
+                {(enterprise?.departments ?? []).map((department) => (
+                  <button
+                    key={department.id}
+                    className={`dept-bar ${deptFilter === department.id ? "active" : ""}`}
+                    onClick={() => setDeptFilter(department.id)}
+                  >
+                    <span>{department.name}</span>
+                    <div className="bar"><span style={{ width: `${(department.candidates / 384) * 100}%` }} /></div>
+                    <strong>{department.openReqs} reqs · {department.candidates}</strong>
+                  </button>
+                ))}
+              </div>
+              <div className="filter-row">
+                <button className={`btn ${deptFilter === "ALL" ? "primary" : ""}`} onClick={() => setDeptFilter("ALL")}>All departments</button>
+                {(enterprise?.hubs ?? []).map((hub) => (
+                  <button key={hub} className={`btn ${hubFilter === hub ? "primary" : ""}`} onClick={() => setHubFilter(hubFilter === hub ? "ALL" : hub)}>
+                    {hub}
+                  </button>
+                ))}
+                <select value={reqFilter} onChange={(event) => setReqFilter(event.target.value)}>
+                  <option value="ALL">All requisitions</option>
+                  {(enterprise?.requisitions ?? []).map((req) => (
+                    <option key={req.id} value={req.id}>{req.id} · {req.title}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Requisition</th>
+                      <th>Department</th>
+                      <th>Hub</th>
+                      <th>Hiring Manager</th>
+                      <th>SLA</th>
+                      <th>Candidates</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(enterprise?.requisitions ?? [])
+                      .filter((req) => (deptFilter === "ALL" || req.departmentId === deptFilter) && (hubFilter === "ALL" || req.hub === hubFilter) && (reqFilter === "ALL" || req.id === reqFilter) && (!spotlightOnly || req.spotlight))
+                      .map((req) => (
+                        <tr key={req.id}>
+                          <td className="wrap">{req.id}<div className="muted">{req.title}</div></td>
+                          <td className="wrap">{req.department}</td>
+                          <td>{req.hub}</td>
+                          <td className="wrap">{req.hiringManager}</td>
+                          <td><span className={`pill ${req.slaStatus === "ON_TRACK" ? "ok" : req.slaStatus === "AT_RISK" ? "warn" : "bad"}`}>{req.slaStatus}</span></td>
+                          <td>{req.candidateCount}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="visual-card-grid" style={{ marginTop: 12 }}>
+                {spotlightOnly
+                  ? candidates
+                      .filter((candidate) => ["CAND-101", "CAND-102", "CAND-103", "CAND-104"].includes(candidate.id))
+                      .map((candidate) => (
+                        <article className="visual-candidate" key={candidate.id}>
+                          <ScoreGauge score={candidate.score} />
+                          <div>
+                            <div className="row">
+                              <strong>{candidate.id}</strong>
+                              <span className="hub-badge">{candidate.market}</span>
+                              <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
+                            </div>
+                            <p className="muted">{candidate.roleTitle}</p>
+                          </div>
+                        </article>
+                      ))
+                  : (enterprise?.candidates ?? [])
+                      .filter((candidate) => (deptFilter === "ALL" || candidate.departmentId === deptFilter) && (hubFilter === "ALL" || candidate.hub === hubFilter) && (reqFilter === "ALL" || candidate.requisitionId === reqFilter))
+                      .map((candidate) => (
+                        <article className="visual-candidate" key={candidate.id}>
+                          <ScoreGauge score={candidate.score} />
+                          <div>
+                            <div className="row">
+                              <strong>{candidate.id}</strong>
+                              <span className="hub-badge">{candidate.hub}</span>
+                              <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
+                            </div>
+                            <p className="muted">{candidate.roleTitle}</p>
+                          </div>
+                        </article>
+                      ))}
+              </div>
+            </section>
             <div className="kpi-grid">
               <article className="kpi">
                 <div className="label">Open Tasks</div>
@@ -429,32 +559,6 @@ export function Portal() {
                     ))}
                   </tbody>
                 </table>
-              </div>
-            </section>
-            <section className="panel">
-              <h2>Anonymized candidate slate</h2>
-              <div className="visual-card-grid">
-                {candidates.map((candidate) => (
-                  <article className="visual-candidate" key={candidate.id}>
-                    <ScoreGauge score={candidate.score} />
-                    <div>
-                      <div className="row">
-                        <strong>{candidate.id}</strong>
-                        <span className="hub-badge">{candidate.market}</span>
-                        <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
-                      </div>
-                      <p className="muted">{candidate.roleTitle}</p>
-                      <ol className="timeline">
-                        <li className="done">Intake</li>
-                        <li className={candidate.foundryRedaction ? "done" : ""}>Foundry Zero-PII</li>
-                        <li className={candidate.score != null ? "done" : ""}>Blind screen</li>
-                        <li className={candidate.status.includes("APPROV") || candidate.status.includes("INTERVIEW") ? "done" : ""}>
-                          Human approval
-                        </li>
-                      </ol>
-                    </div>
-                  </article>
-                ))}
               </div>
             </section>
           </>
@@ -690,12 +794,12 @@ export function Portal() {
               <article className="kpi">
                 <div className="label">Canonical Path Compliance</div>
                 <div className="value">{metrics.canonicalPathCompliancePct}%</div>
-                <div className="hint">Zero-PII screening + human approval draft + valid SHA-256 chain</div>
+                <div className="hint">{metrics.enterpriseCases} EMEA cases · baseline 96.2% plus live demo delta</div>
               </article>
               <article className="kpi">
                 <div className="label">Non-Canonical / Bypass Attempts</div>
                 <div className="value">{metrics.nonCanonicalBypassAttempts}</div>
-                <div className="hint">Off-process CV submissions retained in the audit log</div>
+                <div className="hint">Historical enterprise deviations plus live demo attempts</div>
               </article>
               <article className="kpi">
                 <div className="label">SHA-256 Chain</div>
@@ -845,6 +949,34 @@ export function Portal() {
             </section>
             <ProcessFlow flow={metrics.processFlow} />
             <section className="panel">
+              <h2>Department Compliance Breakdown</h2>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Department</th>
+                      <th>Canonical %</th>
+                      <th>Bypass count</th>
+                      <th>Candidates</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {metrics.departmentCompliance.map((row) => (
+                      <tr key={row.departmentId}>
+                        <td className="wrap">{row.department}</td>
+                        <td>
+                          <div className="bar"><span style={{ width: `${row.canonicalPct}%` }} /></div>
+                          {row.canonicalPct}%
+                        </td>
+                        <td>{row.bypassCount}</td>
+                        <td>{row.candidates}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            <section className="panel">
               <h2>Canonical vs. Non-Canonical Breakdown</h2>
               <div className="breakdown-grid">
                 <div>
@@ -962,7 +1094,7 @@ export function Portal() {
                         await api("/api/reset", { method: "POST", body: JSON.stringify({}) });
                         setNotice({
                           tone: "ok",
-                          text: "Demo reset: 4 open tasks, 0 screened, 100% compliance, 0 bypasses.",
+                          text: "Demo reset: 4 spotlight tasks, 0 screened, enterprise baseline 96.2% compliance.",
                         });
                         setTab("backlog");
                       })

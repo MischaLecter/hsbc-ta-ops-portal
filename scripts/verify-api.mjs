@@ -25,9 +25,11 @@ assert(backlog.data.kpis.blindScreened === 0, "expected 0 screened");
 assert(backlog.headers.get("access-control-allow-origin") !== "*", "wildcard CORS must stay off");
 
 const metrics = await req("/api/governance/metrics");
-assert(metrics.data.metrics.canonicalPathCompliancePct === 100, "expected 100% compliance");
-assert(metrics.data.metrics.nonCanonicalBypassAttempts === 0, "expected 0 bypasses");
-assert(metrics.data.metrics.processFlow.branches[0].pct === 100, "expected 100% canonical process flow");
+assert(metrics.data.metrics.canonicalPathCompliancePct === 96.2, "expected 96.2% enterprise compliance");
+assert(metrics.data.metrics.nonCanonicalBypassAttempts === 54, "expected 54 baseline bypasses");
+assert(metrics.data.metrics.enterpriseCases === 1420, "expected 1420 enterprise cases");
+assert(metrics.data.metrics.departmentCompliance.length === 6, "expected 6 department compliance rows");
+assert(backlog.data.enterprise.totals.openRequisitions === 48, "expected 48 requisitions");
 assert(Array.isArray(metrics.data.ledger) && metrics.data.ledger.length >= 4, "ledger missing");
 
 for (const id of ["CAND-101", "CAND-102", "CAND-104"]) {
@@ -71,7 +73,7 @@ assert(sign.data.draft.dispatchStatus === "MANUAL_DISPATCH_PENDING", "dispatch m
 
 const bypass = await req("/api/governance/simulate-bypass", { method: "POST", body: "{}" });
 assert(bypass.data.bypass.status === "NON_CANONICAL_BYPASS", "bypass not quarantined");
-assert(bypass.data.metrics.canonicalPathCompliancePct < 100, "compliance should drop");
+assert(bypass.data.metrics.canonicalPathCompliancePct < 96.2, "compliance should drop");
 
 const outreach = await req("/api/governance/simulate-outreach-bypass", {
   method: "POST",
@@ -79,7 +81,7 @@ const outreach = await req("/api/governance/simulate-outreach-bypass", {
   body: JSON.stringify({ candidateId: "CAND-102" }),
 });
 assert(outreach.data.bypass.status === "OUTREACH_INTERCEPTED", "outreach not intercepted");
-assert(outreach.data.metrics.canonicalPathCompliancePct < 100, "outreach should drop compliance");
+assert(outreach.data.metrics.canonicalPathCompliancePct < 96.2, "outreach should drop compliance");
 assert(outreach.data.metrics.processFlow.branches.find((b) => b.id === "outreach").count >= 1, "outreach branch missing");
 
 const outreachFix = await req("/api/governance/remediate-outreach-bypass", {
@@ -159,7 +161,7 @@ const finalBacklog = await req("/api/backlog");
 assert(finalBacklog.data.kpis.openTasks === 4, "final open tasks");
 assert(finalBacklog.data.kpis.blindScreened === 0, "final screened");
 const finalMetrics = await req("/api/governance/metrics");
-assert(finalMetrics.data.metrics.canonicalPathCompliancePct === 100, "final compliance");
-assert(finalMetrics.data.metrics.nonCanonicalBypassAttempts === 0, "final bypasses");
+assert(finalMetrics.data.metrics.canonicalPathCompliancePct === 96.2, "final compliance");
+assert(finalMetrics.data.metrics.nonCanonicalBypassAttempts === 54, "final bypasses");
 
 console.log("verify-api: all core flows passed");

@@ -179,4 +179,12 @@ export interface GovernanceMetrics {
   };
   deviations: DeviationBreakdown;
   processFlow: ProcessFlow;
+  enterpriseCases: number;
+  departmentCompliance: Array<{
+    departmentId: string;
+    department: string;
+    canonicalPct: number;
+    bypassCount: number;
+    candidates: number;
+  }>;
 }
