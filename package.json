@@ -1,0 +1,27 @@
+{
+  "name": "hsbc-ta-ops-portal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HSBC Retail Bank EMEA — TA Ops Portal. 100% simulated Zero-PII executive demo.",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build && node scripts/migrate.mjs",
+    "start": "next start --port 3000",
+    "lint": "next lint",
+    "verify:api": "node scripts/verify-api.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "next": "^15.5.31",
+    "pg": "^8.23.1",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3"
+  }
+}
