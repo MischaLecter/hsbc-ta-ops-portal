@@ -42,6 +42,14 @@ export interface CandidateRecord {
   profile: CandidateProfile;
   rubricBreakdown: RubricCriterion[] | null;
   screenedAt: string | null;
+  sheetSync?: {
+    applied: boolean;
+    stage: string;
+    slotCode: string | null;
+    timestampCet: string;
+    eventType: string;
+    actorRole: string;
+  } | null;
   foundryRedaction?: {
     candidateId: string;
     endpoint: string;

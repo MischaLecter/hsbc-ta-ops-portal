@@ -5,7 +5,7 @@ import { sql } from "./db";
 import { scoreProfile } from "./scoring";
 import { simulateFoundryAnonymize, type FoundryRedaction } from "./foundry";
 import { calendarFor, resolveHiringManager, type CalendarSlotView, type HiringManager } from "./hiring";
-import { fetchAuditSheet } from "./audit-sheet";
+import { fetchAuditSheet, type SheetCandidateStage } from "./audit-sheet";
 import { SEED_CANDIDATES, SEED_SLOTS } from "./seed-data";
 import type {
   AuditEvent,
@@ -233,17 +233,46 @@ export async function getBypasses(): Promise<BypassRecord[]> {
   return rows.map(mapBypass);
 }
 
+export async function overlaySheetCandidateStages<T extends CandidateRecord>(candidates: T[]): Promise<T[]> {
+  const sheet = await fetchAuditSheet();
+  const stages = new Map(sheet.candidateStages.map((stage) => [stage.candidateId, stage]));
+  return candidates.map((candidate) => applySheetStage(candidate, stages.get(candidate.id)));
+}
+
+function applySheetStage<T extends CandidateRecord>(candidate: T, stage?: SheetCandidateStage): T {
+  if (!stage) return { ...candidate, sheetSync: null };
+  const sheetSync = {
+    applied: candidate.status === "PENDING_SCREENING",
+    stage: stage.stage,
+    slotCode: stage.slotCode,
+    timestampCet: stage.timestampCet,
+    eventType: stage.eventType,
+    actorRole: stage.actorRole,
+  };
+  if (candidate.status !== "PENDING_SCREENING") {
+    return { ...candidate, sheetSync };
+  }
+  return { ...candidate, status: stage.stage, sheetSync };
+}
+
 export async function getBacklog() {
   await ensureSeeded();
-  const [candidates, tasks, drafts, chain] = await Promise.all([
+  const [rawCandidates, tasks, drafts, chain] = await Promise.all([
     getCandidates(),
     getTasks(),
     getDrafts(),
     verifyAuditChain(),
   ]);
+  const candidates = await overlaySheetCandidateStages(rawCandidates);
+  const stageById = new Map(
+    candidates.filter((candidate) => candidate.sheetSync?.applied).map((candidate) => [candidate.id, candidate.status]),
+  );
+  const displayTasks = tasks.map((task) =>
+    stageById.has(task.candidateId) ? { ...task, stage: stageById.get(task.candidateId)! } : task,
+  );
   const kpis: BacklogKpis = {
     openTasks: tasks.filter((task) => task.status === "OPEN").length,
-    blindScreened: candidates.filter((candidate) => candidate.score != null).length,
+    blindScreened: rawCandidates.filter((candidate) => candidate.score != null).length,
     pendingHumanApproval: drafts.filter((draft) => draft.status === "PENDING_HUMAN_APPROVAL").length,
     auditIntegrity: chain.valid ? "VALID" : "BROKEN",
   };
@@ -251,7 +280,7 @@ export async function getBacklog() {
     requisition: REQUISITION,
     bots: BOTS,
     kpis,
-    tasks,
+    tasks: displayTasks,
     candidates,
     enterprise: enterprisePortfolio(),
   };

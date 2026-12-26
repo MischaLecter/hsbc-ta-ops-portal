@@ -30,7 +30,90 @@ export interface AuditSheetPayload {
   fetchedAt: string;
   fetchedAtCet: string;
   liveBypassCount: number;
+  candidateStages: SheetCandidateStage[];
   error?: string;
+}
+
+export interface SheetCandidateStage {
+  candidateId: string;
+  stage: "Interview Scheduled" | "Shortlisted / Screened";
+  slotCode: string | null;
+  timestampCet: string;
+  eventType: string;
+  status: string;
+  actorRole: string;
+  summary: string;
+}
+
+const PIPELINE_CANDIDATES = ["CAND-101", "CAND-102", "CAND-103", "CAND-104"] as const;
+
+function parseCetTimestamp(value: string): number {
+  const cleaned = value.replace(/\s*CET\s*$/i, "").trim().replace(" ", "T");
+  const parsed = Date.parse(`${cleaned}+01:00`);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function mentionsCandidate(event: SheetAuditEvent, candidateId: string): boolean {
+  const haystack = `${event.summary} ${event.eventType}`.toUpperCase();
+  return haystack.includes(candidateId.toUpperCase());
+}
+
+function interviewSignal(text: string): boolean {
+  const value = text.toLowerCase();
+  return (
+    value.includes("interview scheduled") ||
+    value.includes("interview") ||
+    value.includes("slot-") ||
+    value.includes("scheduled") ||
+    value.includes("calendar")
+  );
+}
+
+function screeningSignal(text: string): boolean {
+  const value = text.toLowerCase();
+  return (
+    value.includes("shortlisted") ||
+    value.includes("blind screening") ||
+    value.includes("screened") ||
+    value.includes("anonymized")
+  );
+}
+
+export function deriveCandidateStages(events: SheetAuditEvent[]): SheetCandidateStage[] {
+  const stages: SheetCandidateStage[] = [];
+  for (const candidateId of PIPELINE_CANDIDATES) {
+    const matches = events
+      .filter((event) => mentionsCandidate(event, candidateId))
+      .sort((a, b) => parseCetTimestamp(b.timestampCet) - parseCetTimestamp(a.timestampCet));
+    const latest = matches[0];
+    if (!latest) continue;
+    const text = `${latest.eventType} ${latest.status} ${latest.summary}`;
+    const slotMatch = text.toUpperCase().match(/SLOT-[A-Z]+-\d+/);
+    if (interviewSignal(text)) {
+      stages.push({
+        candidateId,
+        stage: "Interview Scheduled",
+        slotCode: slotMatch ? slotMatch[0] : null,
+        timestampCet: latest.timestampCet,
+        eventType: latest.eventType,
+        status: latest.status,
+        actorRole: latest.actorRole,
+        summary: latest.summary,
+      });
+    } else if (screeningSignal(text)) {
+      stages.push({
+        candidateId,
+        stage: "Shortlisted / Screened",
+        slotCode: slotMatch ? slotMatch[0] : null,
+        timestampCet: latest.timestampCet,
+        eventType: latest.eventType,
+        status: latest.status,
+        actorRole: latest.actorRole,
+        summary: latest.summary,
+      });
+    }
+  }
+  return stages;
 }
 
 function cetNow(date = new Date()): string {
@@ -176,6 +259,7 @@ export async function fetchAuditSheet(): Promise<AuditSheetPayload> {
         fetchedAt,
         fetchedAtCet,
         liveBypassCount: 0,
+        candidateStages: [],
         error: "Google Sheet is temporarily unreachable or not yet public",
       };
     }
@@ -187,6 +271,7 @@ export async function fetchAuditSheet(): Promise<AuditSheetPayload> {
         fetchedAt,
         fetchedAtCet,
         liveBypassCount: 0,
+        candidateStages: [],
         error: "Google Sheet export exceeded the safe size limit",
       };
     }
@@ -198,6 +283,7 @@ export async function fetchAuditSheet(): Promise<AuditSheetPayload> {
         fetchedAt,
         fetchedAtCet,
         liveBypassCount: 0,
+        candidateStages: [],
         error: "Google Sheet is temporarily unreachable or not yet public",
       };
     }
@@ -208,6 +294,7 @@ export async function fetchAuditSheet(): Promise<AuditSheetPayload> {
       fetchedAt,
       fetchedAtCet,
       liveBypassCount: events.filter((event) => event.liveBypass).length,
+      candidateStages: deriveCandidateStages(events),
     };
   } catch {
     return {
@@ -216,6 +303,7 @@ export async function fetchAuditSheet(): Promise<AuditSheetPayload> {
       fetchedAt,
       fetchedAtCet,
       liveBypassCount: 0,
+      candidateStages: [],
       error: "Google Sheet is temporarily unreachable or not yet public",
     };
   }

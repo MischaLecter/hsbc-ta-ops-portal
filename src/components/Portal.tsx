@@ -24,6 +24,14 @@ interface Candidate {
     portfolioSummary: string;
   };
   rubricBreakdown: Array<{ id: string; label: string; max: number; evidence: string; points: number }> | null;
+  sheetSync?: {
+    applied: boolean;
+    stage: string;
+    slotCode: string | null;
+    timestampCet: string;
+    eventType: string;
+    actorRole: string;
+  } | null;
   foundryRedaction?: {
     candidateId: string;
     endpoint: string;
@@ -113,7 +121,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<{ status: numbe
 }
 
 function pillClass(status: string): string {
-  if (["STRONG_MATCH", "VALID", "HUMAN_SIGNED_OFF", "SCREENED", "SHORTLIST_APPROVED", "INTERVIEW_APPROVED"].includes(status)) {
+  if (["STRONG_MATCH", "VALID", "HUMAN_SIGNED_OFF", "SCREENED", "SHORTLIST_APPROVED", "INTERVIEW_APPROVED", "Interview Scheduled", "Shortlisted / Screened"].includes(status)) {
     return "ok";
   }
   if (["NEEDS_HUMAN_CLARIFICATION", "PENDING_HUMAN_APPROVAL", "PENDING_SCREENING", "OPEN"].includes(status)) {
@@ -239,7 +247,7 @@ export function Portal() {
   }, [refresh]);
 
   useEffect(() => {
-    if (tab !== "governance") return;
+    if (tab !== "governance" && tab !== "backlog" && tab !== "screening") return;
     syncAuditSheet().catch(() => undefined);
     const timer = window.setInterval(() => {
       syncAuditSheet().catch(() => undefined);
@@ -527,26 +535,44 @@ export function Portal() {
                               <strong>{candidate.id}</strong>
                               <span className="hub-badge">{candidate.market}</span>
                               <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
+                              {candidate.sheetSync?.applied ? <span className="pill info">Live Sheet Sync</span> : null}
                             </div>
                             <p className="muted">{candidate.roleTitle}</p>
+                            {candidate.sheetSync?.applied ? (
+                              <p className="muted">
+                                {candidate.sheetSync.slotCode ? `${candidate.sheetSync.slotCode} · ` : ""}
+                                {candidate.sheetSync.timestampCet}
+                              </p>
+                            ) : null}
                           </div>
                         </article>
                       ))
                   : (enterprise?.candidates ?? [])
                       .filter((candidate) => (deptFilter === "ALL" || candidate.departmentId === deptFilter) && (hubFilter === "ALL" || candidate.hub === hubFilter) && (reqFilter === "ALL" || candidate.requisitionId === reqFilter))
-                      .map((candidate) => (
+                      .map((candidate) => {
+                        const live = candidates.find((row) => row.id === candidate.id);
+                        const status = live?.status ?? candidate.status;
+                        return (
                         <article className="visual-candidate" key={candidate.id}>
-                          <ScoreGauge score={candidate.score} />
+                          <ScoreGauge score={live?.score ?? candidate.score} />
                           <div>
                             <div className="row">
                               <strong>{candidate.id}</strong>
                               <span className="hub-badge">{candidate.hub}</span>
-                              <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
+                              <span className={`pill ${pillClass(status)}`}>{status}</span>
+                              {live?.sheetSync?.applied ? <span className="pill info">Live Sheet Sync</span> : null}
                             </div>
                             <p className="muted">{candidate.roleTitle}</p>
+                            {live?.sheetSync?.applied ? (
+                              <p className="muted">
+                                {live.sheetSync.slotCode ? `${live.sheetSync.slotCode} · ` : ""}
+                                {live.sheetSync.timestampCet}
+                              </p>
+                            ) : null}
                           </div>
                         </article>
-                      ))}
+                        );
+                      })}
               </div>
             </section>
             <div className="kpi-grid">
@@ -648,6 +674,7 @@ export function Portal() {
                         <h3>{candidate.id}</h3>
                         <span className="hub-badge">{candidate.market}</span>
                         <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
+                        {candidate.sheetSync?.applied ? <span className="pill info">Live Sheet Sync</span> : null}
                         {candidate.biasRiskFlag ? <span className="pill bad">BIAS_RISK_FLAG</span> : null}
                       </div>
                       {candidate.recommendation ? (
@@ -656,9 +683,17 @@ export function Portal() {
                       <ol className="timeline">
                         <li className="done">Intake</li>
                         <li className={candidate.foundryRedaction ? "done" : ""}>Azure Foundry Zero-PII</li>
-                        <li className={candidate.score != null ? "done" : ""}>Blind Screening</li>
-                        <li>Human Approval</li>
+                        <li className={candidate.score != null || candidate.status === "Shortlisted / Screened" || candidate.status === "Interview Scheduled" ? "done" : ""}>Blind Screening</li>
+                        <li className={candidate.status === "Interview Scheduled" ? "done" : ""}>
+                          {candidate.status === "Interview Scheduled" ? "Interview Scheduled" : "Human Approval"}
+                        </li>
                       </ol>
+                      {candidate.sheetSync?.applied ? (
+                        <p className="muted">
+                          Live Sheet Sync · {candidate.sheetSync.timestampCet}
+                          {candidate.sheetSync.slotCode ? ` · ${candidate.sheetSync.slotCode}` : ""}
+                        </p>
+                      ) : null}
                     </div>
                   </div>
                   <p className="muted">{candidate.profile.marketNotes}</p>

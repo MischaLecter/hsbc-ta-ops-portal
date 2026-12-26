@@ -62,6 +62,13 @@ assert(metrics.data.metrics.enterpriseCases === 1420, "expected 1420 enterprise 
 assert(metrics.data.metrics.departmentCompliance.length === 6, "expected 6 department compliance rows");
 assert(backlog.data.enterprise.totals.openRequisitions === 48, "expected 48 requisitions");
 assert(Array.isArray(metrics.data.ledger) && metrics.data.ledger.length >= 4, "ledger missing");
+assert(Array.isArray(sheet.data.candidateStages), "candidateStages missing from audit sheet");
+const cand101Stage = sheet.data.candidateStages.find((row) => row.candidateId === "CAND-101");
+if (cand101Stage) {
+  const cand101 = backlog.data.candidates.find((row) => row.id === "CAND-101");
+  assert(cand101?.status === cand101Stage.stage, "CAND-101 should reflect the live sheet stage");
+  assert(cand101?.sheetSync?.applied === true, "CAND-101 should show Live Sheet Sync");
+}
 
 for (const id of ["CAND-101", "CAND-102", "CAND-104"]) {
   const scored = await req(`/api/candidates/${id}/score`, { method: "POST", body: "{}" });
