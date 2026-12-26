@@ -32,6 +32,7 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000). Local development uses PGli
 - `POST /api/interview-draft`
 - `GET /api/audit`
 - `POST /api/audit/verify`
+- `GET /api/audit-sheet`
 - `GET /api/governance/metrics`
 - `POST /api/governance/simulate-bypass`
 - `POST /api/governance/remediate-bypass`

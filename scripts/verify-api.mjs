@@ -24,9 +24,20 @@ assert(backlog.data.kpis.openTasks === 4, `expected 4 open tasks, got ${backlog.
 assert(backlog.data.kpis.blindScreened === 0, "expected 0 screened");
 assert(backlog.headers.get("access-control-allow-origin") !== "*", "wildcard CORS must stay off");
 
+const sheet = await req("/api/audit-sheet");
+assert(typeof sheet.data.ok === "boolean", "audit sheet ok flag missing");
+assert(Array.isArray(sheet.data.events), "audit sheet events missing");
+assert(typeof sheet.data.fetchedAt === "string" && sheet.data.fetchedAt, "audit sheet fetchedAt missing");
+const liveSheetBypasses = sheet.data.ok
+  ? sheet.data.events.filter((event) => event.liveBypass || String(event.eventType).includes("OFF_PROCESS_CV_BYPASS") || ["NO", "FALSE"].includes(String(event.canonicalPath).toUpperCase())).length
+  : 0;
+const expectedBypasses = 54 + liveSheetBypasses;
+const expectedCompliance =
+  liveSheetBypasses === 0 ? 96.2 : Math.round(((1366 - liveSheetBypasses) / 1420) * 1000) / 10;
+
 const metrics = await req("/api/governance/metrics");
-assert(metrics.data.metrics.canonicalPathCompliancePct === 96.2, "expected 96.2% enterprise compliance");
-assert(metrics.data.metrics.nonCanonicalBypassAttempts === 54, "expected 54 baseline bypasses");
+assert(metrics.data.metrics.canonicalPathCompliancePct === expectedCompliance, "expected baseline compliance adjusted by live sheet bypasses");
+assert(metrics.data.metrics.nonCanonicalBypassAttempts === expectedBypasses, "expected baseline bypasses plus live sheet rows");
 assert(metrics.data.metrics.enterpriseCases === 1420, "expected 1420 enterprise cases");
 assert(metrics.data.metrics.departmentCompliance.length === 6, "expected 6 department compliance rows");
 assert(backlog.data.enterprise.totals.openRequisitions === 48, "expected 48 requisitions");
@@ -73,7 +84,7 @@ assert(sign.data.draft.dispatchStatus === "MANUAL_DISPATCH_PENDING", "dispatch m
 
 const bypass = await req("/api/governance/simulate-bypass", { method: "POST", body: "{}" });
 assert(bypass.data.bypass.status === "NON_CANONICAL_BYPASS", "bypass not quarantined");
-assert(bypass.data.metrics.canonicalPathCompliancePct < 96.2, "compliance should drop");
+assert(bypass.data.metrics.canonicalPathCompliancePct < expectedCompliance, "compliance should drop");
 
 const outreach = await req("/api/governance/simulate-outreach-bypass", {
   method: "POST",
@@ -81,7 +92,7 @@ const outreach = await req("/api/governance/simulate-outreach-bypass", {
   body: JSON.stringify({ candidateId: "CAND-102" }),
 });
 assert(outreach.data.bypass.status === "OUTREACH_INTERCEPTED", "outreach not intercepted");
-assert(outreach.data.metrics.canonicalPathCompliancePct < 96.2, "outreach should drop compliance");
+assert(outreach.data.metrics.canonicalPathCompliancePct < expectedCompliance, "outreach should drop compliance");
 assert(outreach.data.metrics.processFlow.branches.find((b) => b.id === "outreach").count >= 1, "outreach branch missing");
 
 const outreachFix = await req("/api/governance/remediate-outreach-bypass", {
@@ -161,7 +172,7 @@ const finalBacklog = await req("/api/backlog");
 assert(finalBacklog.data.kpis.openTasks === 4, "final open tasks");
 assert(finalBacklog.data.kpis.blindScreened === 0, "final screened");
 const finalMetrics = await req("/api/governance/metrics");
-assert(finalMetrics.data.metrics.canonicalPathCompliancePct === 96.2, "final compliance");
-assert(finalMetrics.data.metrics.nonCanonicalBypassAttempts === 54, "final bypasses");
+assert(finalMetrics.data.metrics.canonicalPathCompliancePct === expectedCompliance, "final compliance");
+assert(finalMetrics.data.metrics.nonCanonicalBypassAttempts === expectedBypasses, "final bypasses");
 
 console.log("verify-api: all core flows passed");

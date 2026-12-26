@@ -156,7 +156,18 @@ export function Portal() {
     processFlow: null as ProcessFlowData | null,
     enterpriseCases: 1420,
     departmentCompliance: [] as Array<{ departmentId: string; department: string; canonicalPct: number; bypassCount: number; candidates: number }>,
+    sheetSync: { ok: false, fetchedAt: "", fetchedAtCet: "", liveBypassCount: 0, error: null as string | null },
   });
+  const [sheetEvents, setSheetEvents] = useState<Array<{
+    timestampCet: string;
+    botName: string;
+    actorRole: string;
+    channel: string;
+    eventType: string;
+    summary: string;
+    liveBypass: boolean;
+    status: string;
+  }>>([]);
   const [enterprise, setEnterprise] = useState<{
     totals: { openRequisitions: number; activeCandidates: number; departments: number; hubs: number };
     hubs: string[];
@@ -201,6 +212,28 @@ export function Portal() {
       setLoading(false);
     });
   }, [refresh]);
+
+  const syncAuditSheet = useCallback(async () => {
+    const sheet = await api<{
+      ok: boolean;
+      events: typeof sheetEvents;
+      fetchedAt: string;
+      fetchedAtCet: string;
+      liveBypassCount: number;
+      error?: string;
+    }>("/api/audit-sheet");
+    setSheetEvents(sheet.data.events ?? []);
+    await refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (tab !== "governance") return;
+    syncAuditSheet().catch(() => undefined);
+    const timer = window.setInterval(() => {
+      syncAuditSheet().catch(() => undefined);
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [tab, syncAuditSheet]);
 
   const pendingDrafts = useMemo(
     () => drafts.filter((draft) => draft.status === "PENDING_HUMAN_APPROVAL"),
@@ -791,16 +824,41 @@ export function Portal() {
 
         {!loading && tab === "governance" ? (
           <>
+            <section className="panel sheet-sync">
+              <div className="panel-head">
+                <div>
+                  <h2>Live Sheet Sync</h2>
+                  <p className="muted">
+                    Governance KPIs start from the enterprise baseline of 1,420 cases, 54 historical bypasses, and 96.2% compliance,
+                    then add live Zero-PII Google Sheet rows.
+                  </p>
+                </div>
+                <div className="row">
+                  <span className={`pill ${metrics.sheetSync.ok ? "ok" : "warn"}`}>
+                    {metrics.sheetSync.ok ? "Live Sheet Sync" : "Sheet fallback"}
+                  </span>
+                  <span className="muted">Last synced {metrics.sheetSync.fetchedAtCet || "pending"}</span>
+                  <button className="btn" disabled={busy !== null} onClick={() => run("sheet-sync", syncAuditSheet)}>
+                    Refresh
+                  </button>
+                </div>
+              </div>
+              <p className="muted">
+                {metrics.sheetSync.ok
+                  ? `${metrics.sheetSync.liveBypassCount} live sheet bypass${metrics.sheetSync.liveBypassCount === 1 ? "" : "es"} added on top of the 54-bypass baseline.`
+                  : metrics.sheetSync.error ?? "Google Sheet is temporarily unreachable. Showing the enterprise baseline only."}
+              </p>
+            </section>
             <div className="kpi-grid">
               <article className="kpi">
                 <div className="label">Canonical Path Compliance</div>
-                <div className="value">{metrics.canonicalPathCompliancePct}%</div>
+                <div className="value">{metrics.canonicalPathCompliancePct.toFixed(1)}%</div>
                 <div className="hint">{metrics.enterpriseCases} EMEA cases · baseline 96.2% plus live demo delta</div>
               </article>
               <article className="kpi">
                 <div className="label">Non-Canonical / Bypass Attempts</div>
                 <div className="value">{metrics.nonCanonicalBypassAttempts}</div>
-                <div className="hint">Historical enterprise deviations plus live demo attempts</div>
+                <div className="hint">54 historical bypasses plus live sheet and local demo attempts</div>
               </article>
               <article className="kpi">
                 <div className="label">SHA-256 Chain</div>
@@ -1095,7 +1153,7 @@ export function Portal() {
                         await api("/api/reset", { method: "POST", body: JSON.stringify({}) });
                         setNotice({
                           tone: "ok",
-                          text: "Demo reset: 4 spotlight tasks, 0 screened, enterprise baseline 96.2% compliance.",
+                          text: "Demo reset: 4 spotlight tasks and local demo bypasses cleared. Live Google Sheet rows stay synced on top of the 96.2% baseline.",
                         });
                         setTab("backlog");
                       })
@@ -1106,6 +1164,22 @@ export function Portal() {
                 </div>
               </div>
               <div className="audit-list">
+                {sheetEvents
+                  .filter((event) => event.liveBypass)
+                  .slice()
+                  .reverse()
+                  .map((event, index) => (
+                    <article className="audit-row live-sheet-row" key={`sheet-${event.timestampCet}-${index}`}>
+                      <div className="row">
+                        <strong>Live Sheet · {event.eventType}</strong>
+                        <span className="muted">{event.timestampCet}</span>
+                      </div>
+                      <div>{event.summary}</div>
+                      <div className="muted">
+                        {event.actorRole} · {event.botName} · {event.channel} · {event.status}
+                      </div>
+                    </article>
+                  ))}
                 {events
                   .slice()
                   .reverse()

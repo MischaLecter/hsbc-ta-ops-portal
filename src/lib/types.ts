@@ -187,4 +187,11 @@ export interface GovernanceMetrics {
     bypassCount: number;
     candidates: number;
   }>;
+  sheetSync: {
+    ok: boolean;
+    fetchedAt: string;
+    fetchedAtCet: string;
+    liveBypassCount: number;
+    error: string | null;
+  };
 }

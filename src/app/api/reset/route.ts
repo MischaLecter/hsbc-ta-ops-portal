@@ -14,6 +14,6 @@ export async function POST(request: Request) {
   await resetDemo(viewerActor(identity));
   return json({
     ok: true,
-    message: "Demo reset to clean pre-seeded state: 4 open tasks, 0 screened, 100% compliance, 0 bypasses.",
+    message: "Demo reset to clean pre-seeded state: 4 open tasks, 0 screened, enterprise baseline 96.2% compliance before live sheet overlay.",
   });
 }

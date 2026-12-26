@@ -74,14 +74,14 @@ export function ProcessFlow({ flow }: { flow: ProcessFlowData | null }) {
                   {step.label}
                 </text>
                 <text x={x + 84} y="102" textAnchor="middle" fontSize="16" fontWeight="800" fill="#047857">
-                  {step.pct}%
+                  {step.pct.toFixed(1)}%
                 </text>
               </g>
             );
           })}
 
           <text x="24" y="30" fontSize="13" fontWeight="700" fill="#047857">
-            Canonical Path · {canonical?.pct ?? 0}% of cases
+            Canonical Path · {(canonical?.pct ?? 0).toFixed(1)}% of cases
           </text>
 
           <path
@@ -112,7 +112,7 @@ export function ProcessFlow({ flow }: { flow: ProcessFlowData | null }) {
               Off-Process CV Bypass
             </text>
             <text x="201" y="266" textAnchor="middle" fontSize="18" fontWeight="800" fill="#db0011">
-              {cv?.pct ?? 0}%
+              {(cv?.pct ?? 0).toFixed(1)}%
             </text>
             <text x="201" y="286" textAnchor="middle" fontSize="11" fill="#6b7280">
               Quarantined → Remediated
@@ -124,7 +124,7 @@ export function ProcessFlow({ flow }: { flow: ProcessFlowData | null }) {
               Bias Rejection Blocked 403
             </text>
             <text x="615" y="272" textAnchor="middle" fontSize="18" fontWeight="800" fill="#b45309">
-              {bias?.pct ?? 0}%
+              {(bias?.pct ?? 0).toFixed(1)}%
             </text>
             <text x="615" y="292" textAnchor="middle" fontSize="11" fill="#6b7280">
               Hard blocked · no status change
@@ -136,7 +136,7 @@ export function ProcessFlow({ flow }: { flow: ProcessFlowData | null }) {
               Direct Outreach Intercepted
             </text>
             <text x="1020" y="272" textAnchor="middle" fontSize="18" fontWeight="800" fill="#db0011">
-              {outreach?.pct ?? 0}%
+              {(outreach?.pct ?? 0).toFixed(1)}%
             </text>
             <text x="1020" y="292" textAnchor="middle" fontSize="11" fill="#6b7280">
               Held for approval queue

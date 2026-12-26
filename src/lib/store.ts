@@ -5,6 +5,7 @@ import { sql } from "./db";
 import { scoreProfile } from "./scoring";
 import { simulateFoundryAnonymize, type FoundryRedaction } from "./foundry";
 import { calendarFor, resolveHiringManager, type CalendarSlotView, type HiringManager } from "./hiring";
+import { fetchAuditSheet } from "./audit-sheet";
 import { SEED_CANDIDATES, SEED_SLOTS } from "./seed-data";
 import type {
   AuditEvent,
@@ -187,7 +188,7 @@ export async function resetDemo(actor = "TA Ops"): Promise<{ ok: true }> {
   await appendAudit({
     actor,
     action: "DEMO_RESET",
-    detail: "Demo restored to pre-seeded Zero-PII state: 4 open tasks, 0 screened, 100% canonical compliance.",
+    detail: "Demo restored to pre-seeded Zero-PII state: 4 open tasks, 0 screened, enterprise baseline 96.2% canonical compliance before live sheet overlay.",
     payload: { requisitionId: REQUISITION.id, candidates: SEED_CANDIDATES.map((c) => c.id) },
   });
   seedLock.taSeed = Promise.resolve();
@@ -662,7 +663,9 @@ export async function getGovernanceMetrics(): Promise<GovernanceMetrics> {
   ).length;
   const quarantinedCandidates = candidates.filter((row) => row.status === "NON_CANONICAL_BYPASS").length;
   const canonicalEvents = screening + drafts + events.filter((event) => event.action === "HUMAN_SIGNOFF_RECORDED").length;
-  const liveOpen = openBypass + quarantinedCandidates;
+  const sheet = await fetchAuditSheet();
+  const sheetBypasses = sheet.liveBypassCount;
+  const liveOpen = openBypass + quarantinedCandidates + sheetBypasses;
   let compliance = ENTERPRISE_TOTALS.baselineCompliancePct;
   if (liveOpen > 0) {
     compliance = Math.max(
@@ -690,7 +693,14 @@ export async function getGovernanceMetrics(): Promise<GovernanceMetrics> {
     canonicalPathCompliancePct: compliance,
     enterpriseCases: ENTERPRISE_TOTALS.activeCandidates,
     departmentCompliance,
-    nonCanonicalBypassAttempts: ENTERPRISE_TOTALS.baselineBypassCases + bypassAttempts + outreachAttempts,
+    nonCanonicalBypassAttempts: ENTERPRISE_TOTALS.baselineBypassCases + bypassAttempts + outreachAttempts + sheetBypasses,
+    sheetSync: {
+      ok: sheet.ok,
+      fetchedAt: sheet.fetchedAt,
+      fetchedAtCet: sheet.fetchedAtCet,
+      liveBypassCount: sheetBypasses,
+      error: sheet.error ?? null,
+    },
     canonicalEvents,
     blockedPolicyAttempts: blocked,
     chainValid: chain.valid,
@@ -698,14 +708,18 @@ export async function getGovernanceMetrics(): Promise<GovernanceMetrics> {
       zeroPiiBlindScreening: screening,
       humanApprovalDrafts: drafts,
       validSha256Chain: chain.valid,
-      offProcessBypass: bypassAttempts,
+      offProcessBypass: bypassAttempts + sheetBypasses,
       biasRejectionBlocked: blocked,
       remediatedToCanonical: remediated,
       outreachBypass: outreachAttempts,
       skippedRubric,
     },
-    deviations: buildDeviationBreakdown(events, bypasses, candidates),
-    processFlow: buildProcessFlow(events, bypasses, candidates, draftsRows),
+    deviations: (() => {
+      const deviations = buildDeviationBreakdown(events, bypasses, candidates);
+      deviations.byType["Off-Process CV Bypass"] = (deviations.byType["Off-Process CV Bypass"] ?? 0) + sheetBypasses;
+      return deviations;
+    })(),
+    processFlow: buildProcessFlow(events, bypasses, candidates, draftsRows, sheetBypasses),
   };
 }
 
@@ -719,6 +733,7 @@ function buildProcessFlow(
   bypasses: BypassRecord[],
   candidates: CandidateRecord[],
   drafts: DraftRecord[],
+  sheetBypasses = 0,
 ): ProcessFlow {
   const cvBypasses = bypasses.filter((row) => row.kind !== "DIRECT_OUTREACH_BYPASS");
   const outreach = bypasses.filter((row) => row.kind === "DIRECT_OUTREACH_BYPASS");
@@ -728,7 +743,7 @@ function buildProcessFlow(
     outreach.filter((row) => row.status === "OUTREACH_INTERCEPTED").map((row) => row.candidateId),
   );
   const canonicalCandidates = candidates.filter((row) => !outreachOpenIds.has(row.id));
-  const liveOpen = openCv + outreach.filter((row) => row.status === "OUTREACH_INTERCEPTED").length;
+  const liveOpen = openCv + outreach.filter((row) => row.status === "OUTREACH_INTERCEPTED").length + sheetBypasses;
   const enterpriseCanonical = Math.max(0, ENTERPRISE_TOTALS.baselineCanonicalCases - liveOpen);
   const screened = canonicalCandidates.filter((row) => row.score != null).length;
   const inApproval = drafts.filter((draft) => draft.status === "PENDING_HUMAN_APPROVAL").length;
@@ -736,11 +751,11 @@ function buildProcessFlow(
     ["SHORTLIST_APPROVED", "INTERVIEW_DRAFT_PENDING", "INTERVIEW_APPROVED"].includes(row.status),
   ).length;
   const biasBlocked = 16 + events.filter((event) => event.action === "BIAS_REJECTION_ATTACK_BLOCKED").length;
-  const cvQuarantined = 8 + cvBypasses.filter((row) => row.status === "NON_CANONICAL_BYPASS").length;
+  const cvQuarantined = 8 + cvBypasses.filter((row) => row.status === "NON_CANONICAL_BYPASS").length + sheetBypasses;
   const cvRemediated = 14 + cvBypasses.filter((row) => row.status === "REMEDIATED_TO_CANONICAL").length;
   const outreachIntercepted = 6 + outreach.filter((row) => row.status === "OUTREACH_INTERCEPTED").length;
   const outreachRemediated = 10 + outreach.filter((row) => row.status === "REMEDIATED_TO_APPROVAL_QUEUE").length;
-  const cvTotal = 22 + cvBypasses.length;
+  const cvTotal = 22 + cvBypasses.length + sheetBypasses;
   const outreachTotal = 16 + outreach.length;
 
   return {
