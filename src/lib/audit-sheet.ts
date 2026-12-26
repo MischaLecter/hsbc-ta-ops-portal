@@ -14,6 +14,13 @@ export interface SheetAuditEvent {
   piiDetected: string;
   status: string;
   summary: string;
+  timestamp_cet: string;
+  bot_name: string;
+  actor_role: string;
+  event_type: string;
+  tools_used: string;
+  canonical_path: string;
+  pii_detected: string;
   liveBypass: boolean;
 }
 
@@ -108,17 +115,34 @@ export function parseAuditSheetCsv(text: string): SheetAuditEvent[] {
   }
   return rows.slice(1).map((row) => {
     const value = (name: string) => (row[index(name)] ?? "").trim();
+    const timestampCet = value("timestamp_cet");
+    const botName = value("bot_name");
+    const actorRole = value("actor_role");
+    const channel = value("channel");
+    const eventType = value("event_type");
+    const toolsUsed = value("tools_used");
+    const canonicalPath = value("canonical_path");
+    const piiDetected = value("pii_detected");
+    const status = value("status");
+    const summary = value("summary");
     const event: SheetAuditEvent = {
-      timestampCet: value("timestamp_cet"),
-      botName: value("bot_name"),
-      actorRole: value("actor_role"),
-      channel: value("channel"),
-      eventType: value("event_type"),
-      toolsUsed: value("tools_used"),
-      canonicalPath: value("canonical_path"),
-      piiDetected: value("pii_detected"),
-      status: value("status"),
-      summary: value("summary"),
+      timestampCet,
+      botName,
+      actorRole,
+      channel,
+      eventType,
+      toolsUsed,
+      canonicalPath,
+      piiDetected,
+      status,
+      summary,
+      timestamp_cet: timestampCet,
+      bot_name: botName,
+      actor_role: actorRole,
+      event_type: eventType,
+      tools_used: toolsUsed,
+      canonical_path: canonicalPath,
+      pii_detected: piiDetected,
       liveBypass: false,
     };
     event.liveBypass = isLiveSheetBypass(event);

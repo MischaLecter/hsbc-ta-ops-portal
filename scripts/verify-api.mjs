@@ -28,6 +28,26 @@ const sheet = await req("/api/audit-sheet");
 assert(typeof sheet.data.ok === "boolean", "audit sheet ok flag missing");
 assert(Array.isArray(sheet.data.events), "audit sheet events missing");
 assert(typeof sheet.data.fetchedAt === "string" && sheet.data.fetchedAt, "audit sheet fetchedAt missing");
+if (sheet.data.ok && sheet.data.events.length > 0) {
+  const required = [
+    "timestamp_cet",
+    "bot_name",
+    "actor_role",
+    "channel",
+    "event_type",
+    "tools_used",
+    "canonical_path",
+    "pii_detected",
+    "status",
+    "summary",
+  ];
+  for (const event of sheet.data.events) {
+    for (const column of required) {
+      assert(typeof event[column] === "string", `audit sheet missing ${column}`);
+    }
+    assert(event.summary.length > 0, "audit sheet summary truncated or empty");
+  }
+}
 const liveSheetBypasses = sheet.data.ok
   ? sheet.data.events.filter((event) => event.liveBypass || String(event.eventType).includes("OFF_PROCESS_CV_BYPASS") || ["NO", "FALSE"].includes(String(event.canonicalPath).toUpperCase())).length
   : 0;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AuditIncidentRow, localEventToIncident, sheetEventToIncident } from "./AuditIncidentRow";
 import { BotsConsole } from "./BotsConsole";
 import { ProcessFlow, type ProcessFlowData } from "./ProcessFlow";
 import { RedactionPanel } from "./RedactionPanel";
@@ -164,10 +165,21 @@ export function Portal() {
     actorRole: string;
     channel: string;
     eventType: string;
+    toolsUsed: string;
+    canonicalPath: string;
+    piiDetected: string;
     summary: string;
     liveBypass: boolean;
     status: string;
+    timestamp_cet?: string;
+    bot_name?: string;
+    actor_role?: string;
+    event_type?: string;
+    tools_used?: string;
+    canonical_path?: string;
+    pii_detected?: string;
   }>>([]);
+  const [openIncidents, setOpenIncidents] = useState<Record<string, boolean>>({});
   const [enterprise, setEnterprise] = useState<{
     totals: { openRequisitions: number; activeCandidates: number; departments: number; hubs: number };
     hubs: string[];
@@ -1165,41 +1177,37 @@ export function Portal() {
               </div>
               <div className="audit-list">
                 {sheetEvents
-                  .filter((event) => event.liveBypass)
                   .slice()
                   .reverse()
-                  .map((event, index) => (
-                    <article className="audit-row live-sheet-row" key={`sheet-${event.timestampCet}-${index}`}>
-                      <div className="row">
-                        <strong>Live Sheet · {event.eventType}</strong>
-                        <span className="muted">{event.timestampCet}</span>
-                      </div>
-                      <div>{event.summary}</div>
-                      <div className="muted">
-                        {event.actorRole} · {event.botName} · {event.channel} · {event.status}
-                      </div>
-                    </article>
-                  ))}
+                  .map((event, index) => {
+                    const incident = sheetEventToIncident(event, index);
+                    return (
+                      <AuditIncidentRow
+                        key={incident.id}
+                        incident={incident}
+                        open={Boolean(openIncidents[incident.id])}
+                        onToggle={() =>
+                          setOpenIncidents((current) => ({ ...current, [incident.id]: !current[incident.id] }))
+                        }
+                      />
+                    );
+                  })}
                 {events
                   .slice()
                   .reverse()
-                  .map((event) => (
-                    <article className="audit-row" key={event.eventId}>
-                      <div className="row">
-                        <strong>
-                          #{event.seq} · {event.action}
-                        </strong>
-                        <span className="muted">{event.occurredAt}</span>
-                      </div>
-                      <div>{event.detail}</div>
-                      <div className="muted">{event.actor}</div>
-                      <div className="hash">
-                        prev {event.prevHash}
-                        <br />
-                        hash {event.hash}
-                      </div>
-                    </article>
-                  ))}
+                  .map((event) => {
+                    const incident = localEventToIncident(event);
+                    return (
+                      <AuditIncidentRow
+                        key={incident.id}
+                        incident={incident}
+                        open={Boolean(openIncidents[incident.id])}
+                        onToggle={() =>
+                          setOpenIncidents((current) => ({ ...current, [incident.id]: !current[incident.id] }))
+                        }
+                      />
+                    );
+                  })}
               </div>
             </section>
           </>
