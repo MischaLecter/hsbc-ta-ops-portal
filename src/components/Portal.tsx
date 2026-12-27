@@ -28,6 +28,8 @@ interface Candidate {
     applied: boolean;
     stage: string;
     slotCode: string | null;
+    score: number | null;
+    outcome: string | null;
     timestampCet: string;
     eventType: string;
     actorRole: string;
@@ -535,6 +537,9 @@ export function Portal() {
                               <strong>{candidate.id}</strong>
                               <span className="hub-badge">{candidate.market}</span>
                               <span className={`pill ${pillClass(candidate.status)}`}>{candidate.status}</span>
+                              {candidate.recommendation ? (
+                                <span className={`pill ${pillClass(candidate.recommendation)}`}>{candidate.recommendation}</span>
+                              ) : null}
                               {candidate.sheetSync?.applied ? <span className="pill info">Live Sheet Sync</span> : null}
                             </div>
                             <p className="muted">{candidate.roleTitle}</p>
@@ -560,6 +565,9 @@ export function Portal() {
                               <strong>{candidate.id}</strong>
                               <span className="hub-badge">{candidate.hub}</span>
                               <span className={`pill ${pillClass(status)}`}>{status}</span>
+                              {live?.recommendation ? (
+                                <span className={`pill ${pillClass(live.recommendation)}`}>{live.recommendation}</span>
+                              ) : null}
                               {live?.sheetSync?.applied ? <span className="pill info">Live Sheet Sync</span> : null}
                             </div>
                             <p className="muted">{candidate.roleTitle}</p>

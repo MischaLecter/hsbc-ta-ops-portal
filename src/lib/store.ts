@@ -241,18 +241,25 @@ export async function overlaySheetCandidateStages<T extends CandidateRecord>(can
 
 function applySheetStage<T extends CandidateRecord>(candidate: T, stage?: SheetCandidateStage): T {
   if (!stage) return { ...candidate, sheetSync: null };
+  const applyStage = candidate.status === "PENDING_SCREENING";
+  const applyScore = candidate.score == null && stage.score != null;
   const sheetSync = {
-    applied: candidate.status === "PENDING_SCREENING",
+    applied: applyStage || applyScore,
     stage: stage.stage,
     slotCode: stage.slotCode,
+    score: stage.score,
+    outcome: stage.outcome,
     timestampCet: stage.timestampCet,
     eventType: stage.eventType,
     actorRole: stage.actorRole,
   };
-  if (candidate.status !== "PENDING_SCREENING") {
-    return { ...candidate, sheetSync };
-  }
-  return { ...candidate, status: stage.stage, sheetSync };
+  return {
+    ...candidate,
+    status: applyStage ? stage.stage : candidate.status,
+    score: applyScore ? stage.score : candidate.score,
+    recommendation: applyScore ? stage.outcome : candidate.recommendation,
+    sheetSync,
+  };
 }
 
 export async function getBacklog() {
@@ -272,7 +279,7 @@ export async function getBacklog() {
   );
   const kpis: BacklogKpis = {
     openTasks: tasks.filter((task) => task.status === "OPEN").length,
-    blindScreened: rawCandidates.filter((candidate) => candidate.score != null).length,
+    blindScreened: candidates.filter((candidate) => candidate.score != null).length,
     pendingHumanApproval: drafts.filter((draft) => draft.status === "PENDING_HUMAN_APPROVAL").length,
     auditIntegrity: chain.valid ? "VALID" : "BROKEN",
   };

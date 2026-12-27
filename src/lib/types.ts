@@ -46,6 +46,8 @@ export interface CandidateRecord {
     applied: boolean;
     stage: string;
     slotCode: string | null;
+    score: number | null;
+    outcome: string | null;
     timestampCet: string;
     eventType: string;
     actorRole: string;

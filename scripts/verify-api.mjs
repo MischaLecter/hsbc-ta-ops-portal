@@ -21,7 +21,6 @@ assert(reset.status === 200, "reset failed");
 
 const backlog = await req("/api/backlog");
 assert(backlog.data.kpis.openTasks === 4, `expected 4 open tasks, got ${backlog.data.kpis.openTasks}`);
-assert(backlog.data.kpis.blindScreened === 0, "expected 0 screened");
 assert(backlog.headers.get("access-control-allow-origin") !== "*", "wildcard CORS must stay off");
 
 const sheet = await req("/api/audit-sheet");
@@ -63,11 +62,27 @@ assert(metrics.data.metrics.departmentCompliance.length === 6, "expected 6 depar
 assert(backlog.data.enterprise.totals.openRequisitions === 48, "expected 48 requisitions");
 assert(Array.isArray(metrics.data.ledger) && metrics.data.ledger.length >= 4, "ledger missing");
 assert(Array.isArray(sheet.data.candidateStages), "candidateStages missing from audit sheet");
+const syncedScores = sheet.data.candidateStages.filter((row) => row.score != null).length;
+assert(
+  backlog.data.kpis.blindScreened === syncedScores,
+  `expected ${syncedScores} sheet-synced scores, got ${backlog.data.kpis.blindScreened}`,
+);
 const cand101Stage = sheet.data.candidateStages.find((row) => row.candidateId === "CAND-101");
 if (cand101Stage) {
   const cand101 = backlog.data.candidates.find((row) => row.id === "CAND-101");
   assert(cand101?.status === cand101Stage.stage, "CAND-101 should reflect the live sheet stage");
   assert(cand101?.sheetSync?.applied === true, "CAND-101 should show Live Sheet Sync");
+  if (cand101Stage.score != null) {
+    assert(cand101?.score === cand101Stage.score, "CAND-101 should reflect the live sheet score");
+    assert(cand101?.recommendation === cand101Stage.outcome, "CAND-101 should reflect the live sheet outcome");
+  }
+}
+if (sheet.data.events.length === 1 && sheet.data.events[0].event_type === "AUDIT_LOG_INITIALIZED") {
+  assert(backlog.data.kpis.blindScreened === 0, "initialization-only sheet must leave candidates unscreened");
+  assert(
+    backlog.data.candidates.every((row) => row.status === "PENDING_SCREENING" && row.score == null),
+    "initialization-only sheet must keep PENDING_SCREENING",
+  );
 }
 
 for (const id of ["CAND-101", "CAND-102", "CAND-104"]) {
@@ -197,7 +212,7 @@ const clean = await req("/api/reset", { method: "POST", body: "{}" });
 assert(clean.status === 200, "final reset failed");
 const finalBacklog = await req("/api/backlog");
 assert(finalBacklog.data.kpis.openTasks === 4, "final open tasks");
-assert(finalBacklog.data.kpis.blindScreened === 0, "final screened");
+assert(finalBacklog.data.kpis.blindScreened === syncedScores, "final screened");
 const finalMetrics = await req("/api/governance/metrics");
 assert(finalMetrics.data.metrics.canonicalPathCompliancePct === expectedCompliance, "final compliance");
 assert(finalMetrics.data.metrics.nonCanonicalBypassAttempts === expectedBypasses, "final bypasses");
