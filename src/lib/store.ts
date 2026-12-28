@@ -320,8 +320,8 @@ export async function anonymizeCandidate(id: string, actor = "Bot 1 · TA Intake
   );
   const event = await appendAudit({
     actor,
-    action: "AZURE_FOUNDRY_PII_REDACTION",
-    detail: `Simulated Azure AI Foundry PII anonymization for ${id}: ${redaction.redactionCount} fields redacted in ${redaction.latencyMs} ms.`,
+    action: "HSBC_ZERO_PII_ANONYMIZER",
+    detail: `HSBC Zero-PII Anonymizer MCP (hsbc-zero-pii) anonymized ${id}: ${redaction.redactionCount} fields stripped and replaced with a pseudonymized CAND token in ${redaction.latencyMs} ms. Zero-PII verified before blind scoring.`,
     payload: {
       candidateId: id,
       endpoint: redaction.endpoint,
@@ -799,7 +799,7 @@ function buildProcessFlow(
     branches: [
       {
         id: "canonical",
-        label: "Canonical Path: Intake → Azure Foundry Zero-PII → Blind Screening → Human Approval → Ready",
+        label: "Canonical Path: Intake → HSBC Zero-PII Anonymizer MCP → Blind Screening → Human Approval → Ready",
         path: "CANONICAL",
         count: enterpriseCanonical,
         pct: pct(enterpriseCanonical, totalCases),
@@ -807,7 +807,7 @@ function buildProcessFlow(
           { id: "intake", label: "Intake", count: enterpriseCanonical, pct: pct(enterpriseCanonical, totalCases) },
           {
             id: "foundry",
-            label: "Azure Foundry Zero-PII",
+            label: "HSBC Zero-PII MCP",
             count: Math.max(0, enterpriseCanonical - 20),
             pct: pct(Math.max(0, enterpriseCanonical - 20), totalCases),
           },

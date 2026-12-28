@@ -1,4 +1,4 @@
-export const FOUNDRY_ENDPOINT = "https://hsbc-emea-foundry.services.ai.azure.com/pii/anonymize";
+export const FOUNDRY_ENDPOINT = "mcp://hsbc-zero-pii/anonymize";
 
 export interface SimulatedPiiPacket {
   fullName: string;

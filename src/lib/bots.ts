@@ -176,7 +176,7 @@ async function runBot1(
       bot,
       command,
       false,
-      `Screened ${pending.length} pending candidate(s) on the Zero-PII rubric after simulated Azure AI Foundry redaction.`,
+      `Screened ${pending.length} pending candidate(s) on the Zero-PII rubric after the HSBC Zero-PII Anonymizer MCP (hsbc-zero-pii) stripped CV PII and issued pseudonymized CAND tokens.`,
       evidence,
       mutations,
     );

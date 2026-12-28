@@ -2,7 +2,7 @@
 
 100% simulated Zero-PII executive demo for Talent Acquisition operations.
 
-- Blind screening against a deterministic rubric
+- Blind screening against a deterministic rubric after the HSBC Zero-PII Anonymizer MCP (`hsbc-zero-pii`) strips CV PII and issues a pseudonymized CAND token. The connector is vendor-agnostic and can be swapped for any bank-hosted DLP or PII engine.
 - Human-in-the-loop shortlist and interview drafts (never auto-dispatched)
 - Canonical governance, off-process CV quarantine, and a SHA-256 audit chain
 - CORS JSON API for Grok Bot Team Bots

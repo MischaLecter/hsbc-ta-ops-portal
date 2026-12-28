@@ -397,7 +397,7 @@ export function Portal() {
               <article className="contrast-card future">
                 <div className="label">With Grok Bot Team Bots</div>
                 <strong>&lt; 3 min/candidate</strong>
-                <p>Azure Foundry Zero-PII · 100% Human-in-the-Loop &amp; SHA-256 Audit</p>
+                <p>HSBC Zero-PII Anonymizer MCP · 100% Human-in-the-Loop &amp; SHA-256 Audit</p>
               </article>
             </div>
 
@@ -690,7 +690,7 @@ export function Portal() {
                       ) : null}
                       <ol className="timeline">
                         <li className="done">Intake</li>
-                        <li className={candidate.foundryRedaction ? "done" : ""}>Azure Foundry Zero-PII</li>
+                        <li className={candidate.foundryRedaction ? "done" : ""}>HSBC Zero-PII MCP</li>
                         <li className={candidate.score != null || candidate.status === "Shortlisted / Screened" || candidate.status === "Interview Scheduled" ? "done" : ""}>Blind Screening</li>
                         <li className={candidate.status === "Interview Scheduled" ? "done" : ""}>
                           {candidate.status === "Interview Scheduled" ? "Interview Scheduled" : "Human Approval"}

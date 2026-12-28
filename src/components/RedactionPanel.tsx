@@ -18,8 +18,9 @@ export function RedactionPanel({ redaction }: { redaction: Redaction | null | un
   if (!redaction) {
     return (
       <div className="redact-empty">
-        Azure AI Foundry redaction runs automatically before scoring. Simulated packet is sealed after Bot 1 screens this
-        candidate.
+        The HSBC Zero-PII Anonymizer MCP (hsbc-zero-pii) runs before scoring. It strips PII from the CV, issues a
+        pseudonymized CAND token, and verifies Zero-PII before Bot 1 scores. The connector is vendor-agnostic and can be
+        swapped in production for any bank-hosted DLP or PII engine.
       </div>
     );
   }
@@ -43,7 +44,7 @@ export function RedactionPanel({ redaction }: { redaction: Redaction | null | un
       </div>
       <div className="redact-col clean">
         <div className="redact-label">
-          {redaction.candidateId} · Azure AI Foundry Zero-PII output <span className="pill info">Simulated</span>
+          {redaction.candidateId} · HSBC Zero-PII Anonymizer MCP output <span className="pill info">hsbc-zero-pii</span>
         </div>
         {Object.entries(redaction.redactedOutput).map(([key, value]) => (
           <div className="redact-row" key={key}>
@@ -52,7 +53,7 @@ export function RedactionPanel({ redaction }: { redaction: Redaction | null | un
           </div>
         ))}
         <div className="foundry-meta">
-          <span className="pill info">Simulated</span>
+          <span className="pill info">hsbc-zero-pii</span>
           <span>{redaction.latencyMs} ms</span>
           <span>{redaction.redactionCount} redactions</span>
         </div>

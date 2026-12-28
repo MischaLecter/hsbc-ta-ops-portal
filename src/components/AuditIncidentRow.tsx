@@ -157,10 +157,10 @@ export function localEventToIncident(event: {
       : event.actor.toLowerCase().includes("bot 3")
         ? "Bot 3 (TA Governance & Process Auditor)"
         : "TA Ops Portal";
-  const toolsUsed = action.includes("FOUNDRY")
-    ? "Azure AI Foundry PII Anonymization, TA Ops Portal"
+  const toolsUsed = action.includes("FOUNDRY") || action.includes("ZERO_PII")
+    ? "HSBC Zero-PII Anonymizer MCP (hsbc-zero-pii), TA Ops Portal"
     : action.includes("BLIND_SCREENING")
-      ? "Azure AI Foundry, Deterministic Rubric, TA Ops Portal"
+      ? "HSBC Zero-PII Anonymizer MCP (hsbc-zero-pii), Deterministic Rubric, TA Ops Portal"
       : action.includes("INTERVIEW") || action.includes("CALENDAR")
         ? "Hiring Manager Calendar, Human Approval Queue, TA Ops Portal"
         : deviation
@@ -180,19 +180,22 @@ export function localEventToIncident(event: {
   return {
     id: event.eventId,
     source: "local",
-    title: `#${event.seq} · ${event.action}`,
+    title: `#${event.seq} · ${event.action === "AZURE_FOUNDRY_PII_REDACTION" ? "HSBC_ZERO_PII_ANONYMIZER" : event.action}`,
     timestampCet,
     botName,
     actorRole: event.actor,
     channel: "TA Ops Portal",
-    eventType: event.action,
+    eventType: event.action === "AZURE_FOUNDRY_PII_REDACTION" ? "HSBC_ZERO_PII_ANONYMIZER" : event.action,
     toolsUsed,
     canonicalPath: deviation ? "FALSE" : "YES",
     piiDetected: action.includes("BYPASS") || action.includes("OFF_PROCESS")
       ? "true (quarantined unopened; zero PII extracted)"
       : "NO",
     status: deviation ? "BLOCKED_OR_RECORDED" : "RECORDED",
-    summary: event.detail,
+    summary: event.detail
+      .replace(/Simulated Azure AI Foundry/gi, "HSBC Zero-PII Anonymizer MCP")
+      .replace(/Azure AI Foundry/gi, "HSBC Zero-PII Anonymizer MCP")
+      .replace(/Azure Foundry/gi, "HSBC Zero-PII Anonymizer MCP"),
     hashNote: `prev ${event.prevHash}\nhash ${event.hash}`,
     liveBypass: deviation && action.includes("OFF_PROCESS"),
   };
