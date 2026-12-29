@@ -222,10 +222,92 @@ function parseCsv(text: string): string[][] {
   return rows.filter((entry) => entry.some((value) => value.trim()));
 }
 
-export function isLiveSheetBypass(event: Pick<SheetAuditEvent, "eventType" | "canonicalPath">): boolean {
+export function isLiveSheetBypass(
+  event: Pick<SheetAuditEvent, "eventType" | "canonicalPath"> & { status?: string },
+): boolean {
   const eventType = event.eventType.toUpperCase();
   const path = event.canonicalPath.trim().toUpperCase();
-  return eventType.includes("OFF_PROCESS_CV_BYPASS") || path === "NO" || path === "FALSE";
+  const status = (event.status ?? "").trim().toUpperCase();
+  return (
+    eventType.includes("OFF_PROCESS_CV_BYPASS") ||
+    status === "BLOCKED_QUARANTINED" ||
+    path === "NO" ||
+    path === "FALSE" ||
+    path === "0"
+  );
+}
+
+export function sheetEventKey(
+  event: Pick<SheetAuditEvent, "timestampCet" | "eventType" | "summary"> & {
+    timestamp_cet?: string;
+    event_type?: string;
+  },
+): string {
+  const timestamp = event.timestampCet || event.timestamp_cet || "";
+  const eventType = event.eventType || event.event_type || "";
+  return `${timestamp}|${eventType}|${event.summary ?? ""}`;
+}
+
+export function isSheetInitialization(event: Pick<SheetAuditEvent, "eventType"> & { event_type?: string }): boolean {
+  return `${event.eventType || ""} ${event.event_type || ""}`.toUpperCase().includes("AUDIT_LOG_INITIALIZED");
+}
+
+export function isLiveSheetCanonical(
+  event: Pick<SheetAuditEvent, "eventType" | "canonicalPath"> & {
+    event_type?: string;
+    canonical_path?: string;
+    status?: string;
+  },
+): boolean {
+  if (isSheetInitialization(event) || isLiveSheetBypass({
+    eventType: event.eventType || event.event_type || "",
+    canonicalPath: event.canonicalPath || event.canonical_path || "",
+    status: event.status,
+  })) {
+    return false;
+  }
+  const path = String(event.canonicalPath || event.canonical_path || "").trim().toUpperCase();
+  return path === "YES" || path === "TRUE" || path === "1";
+}
+
+export interface LiveCounterDelta {
+  liveCanonical: number;
+  liveBypass: number;
+}
+
+export function liveCounterDelta(
+  events: Array<
+    Pick<SheetAuditEvent, "timestampCet" | "eventType" | "canonicalPath" | "summary"> & {
+      timestamp_cet?: string;
+      event_type?: string;
+      canonical_path?: string;
+      status?: string;
+    }
+  >,
+  ignoredKeys: Iterable<string> = [],
+): LiveCounterDelta {
+  const ignored = new Set(ignoredKeys);
+  let liveCanonical = 0;
+  let liveBypass = 0;
+  for (const event of events) {
+    const normalized = {
+      timestampCet: event.timestampCet || event.timestamp_cet || "",
+      eventType: event.eventType || event.event_type || "",
+      canonicalPath: event.canonicalPath || event.canonical_path || "",
+      summary: event.summary ?? "",
+      status: event.status,
+    };
+    if (isSheetInitialization(normalized) || ignored.has(sheetEventKey(normalized))) continue;
+    if (isLiveSheetBypass(normalized)) liveBypass += 1;
+    else if (isLiveSheetCanonical(normalized)) liveCanonical += 1;
+  }
+  return { liveCanonical, liveBypass };
+}
+
+export function complianceFromLiveDelta(liveCanonical: number, liveBypass: number): number {
+  if (liveCanonical === 0 && liveBypass === 0) return 96.2;
+  const canonicalCases = Math.max(0, 1366 + liveCanonical - liveBypass);
+  return Math.max(0, Math.min(100, Math.round((canonicalCases / 1420) * 1000) / 10));
 }
 
 export function parseAuditSheetCsv(text: string): SheetAuditEvent[] {

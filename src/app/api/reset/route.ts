@@ -14,6 +14,6 @@ export async function POST(request: Request) {
   await resetDemo(viewerActor(identity));
   return json({
     ok: true,
-    message: "Demo reset to clean pre-seeded state: 4 open tasks, 0 screened, enterprise baseline 96.2% compliance before live sheet overlay.",
+    message: "Demo reset to the enterprise baseline: 4 open tasks, 0 screened, 96.2% compliance. New live Google Sheet rows move the counters again.",
   });
 }

@@ -1,7 +1,11 @@
+import { complianceFromLiveDelta, liveCounterDelta, sheetEventKey } from "./audit-sheet";
 import { enterprisePortfolio } from "./enterprise";
 import { simulateFoundryAnonymize } from "./foundry";
 import { scoreProfile } from "./scoring";
 import { SEED_CANDIDATES, SEED_SLOTS } from "./seed-data";
+
+const SHEET_EVENTS_KEY = "hsbc-ta-ops-sheet-events";
+const SHEET_BASELINE_KEY = "hsbc-ta-ops-sheet-counter-baseline";
 
 const STORAGE_KEY = "hsbc-ta-ops-offline-v1";
 
@@ -143,11 +147,56 @@ async function appendEvent(state: OfflineState, action: string, detail: string, 
   });
 }
 
+function cachedSheetEvents(): Array<{
+  timestampCet?: string;
+  timestamp_cet?: string;
+  eventType?: string;
+  event_type?: string;
+  canonicalPath?: string;
+  canonical_path?: string;
+  status?: string;
+  summary?: string;
+}> {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(SHEET_EVENTS_KEY);
+    return raw ? (JSON.parse(raw) as ReturnType<typeof cachedSheetEvents>) : [];
+  } catch {
+    return [];
+  }
+}
+
+function ignoredSheetKeys(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(SHEET_BASELINE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as string[]) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function liveSheetDelta() {
+  return liveCounterDelta(
+    cachedSheetEvents().map((event) => ({
+      timestampCet: event.timestampCet || event.timestamp_cet || "",
+      eventType: event.eventType || event.event_type || "",
+      canonicalPath: event.canonicalPath || event.canonical_path || "",
+      summary: event.summary || "",
+      status: event.status,
+    })),
+    ignoredSheetKeys(),
+  );
+}
+
 function metricsFor(state: OfflineState) {
-  const localBypasses = state.bypasses.length;
-  const compliance = localBypasses === 0 ? 96.2 : Math.max(0, Math.round(((1366 - localBypasses) / 1420) * 1000) / 10);
+  const liveDelta = liveSheetDelta();
+  const localBypasses = liveDelta.liveBypass;
+  const compliance = complianceFromLiveDelta(liveDelta.liveCanonical, liveDelta.liveBypass);
   return {
     canonicalPathCompliancePct: compliance,
+    canonicalCases: Math.max(0, 1366 + liveDelta.liveCanonical - liveDelta.liveBypass),
     nonCanonicalBypassAttempts: 54 + localBypasses,
     enterpriseCases: 1420,
     departmentCompliance: [
@@ -176,7 +225,7 @@ function metricsFor(state: OfflineState) {
           id: "canonical",
           label: "Canonical Path: Intake → HSBC Zero-PII Anonymizer MCP → Blind Screening → Human Approval → Ready",
           path: "CANONICAL",
-          count: 1366 - localBypasses,
+          count: Math.max(0, 1366 + liveDelta.liveCanonical - localBypasses),
           pct: compliance,
           steps: [
             { id: "intake", label: "Intake", count: 1366, pct: 96.2 },
@@ -191,7 +240,14 @@ function metricsFor(state: OfflineState) {
         { id: "outreach", label: "Direct Outreach Intercepted", path: "DEVIATION", count: 16, pct: 1.1, steps: [] },
       ],
     },
-    sheetSync: { ok: false, fetchedAt: "", fetchedAtCet: "", liveBypassCount: 0, error: "Offline mode · local data" },
+    sheetSync: {
+      ok: cachedSheetEvents().length > 0,
+      fetchedAt: "",
+      fetchedAtCet: "",
+      liveBypassCount: liveDelta.liveBypass,
+      liveCanonicalCount: liveDelta.liveCanonical,
+      error: cachedSheetEvents().length > 0 ? null : "Offline mode · local data",
+    },
   };
 }
 
@@ -249,13 +305,40 @@ export async function handleOfflineRequest(path: string, init?: RequestInit): Pr
     return { status: 200, data: offlineSnapshot(state).governance };
   }
   if (path.startsWith("/api/audit-sheet")) {
-    return { status: 200, data: { ok: false, events: [], fetchedAt: new Date().toISOString(), fetchedAtCet: "", liveBypassCount: 0, candidateStages: [] } };
+    let events: unknown[] = [];
+    try {
+      const raw = typeof window !== "undefined" ? window.localStorage.getItem("hsbc-ta-ops-sheet-events") : null;
+      events = raw ? (JSON.parse(raw) as unknown[]) : [];
+    } catch {
+      events = [];
+    }
+    return {
+      status: 200,
+      data: {
+        ok: events.length > 0,
+        events,
+        fetchedAt: new Date().toISOString(),
+        fetchedAtCet: "",
+        liveBypassCount: liveSheetDelta().liveBypass,
+        candidateStages: [],
+      },
+    };
   }
   if (path.startsWith("/api/governance/export")) {
     return { status: 200, data: { metrics: metricsFor(state), auditChain: state.events } };
   }
 
   if (path === "/api/reset") {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(
+        SHEET_BASELINE_KEY,
+        JSON.stringify(cachedSheetEvents().map((event) => sheetEventKey({
+          timestampCet: event.timestampCet || event.timestamp_cet || "",
+          eventType: event.eventType || event.event_type || "",
+          summary: event.summary || "",
+        }))),
+      );
+    }
     state = resetOfflineState();
     await appendEvent(state, "DEMO_RESET", "Demo restored locally: 4 open tasks, 0 screened.");
     saveOfflineState(state);
