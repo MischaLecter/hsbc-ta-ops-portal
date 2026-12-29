@@ -137,6 +137,19 @@ async function seedIfEmpty(): Promise<void> {
     return tableCount("candidates");
   });
   if (n === 0) await resetDemo("system-seed");
+  for (const slot of SEED_SLOTS) {
+    await sql(
+      `insert into interview_slots (id, market, starts_at, ends_at, panel, mode)
+       values ($1,$2,$3,$4,$5,$6)
+       on conflict (id) do update set
+         market = excluded.market,
+         starts_at = excluded.starts_at,
+         ends_at = excluded.ends_at,
+         panel = excluded.panel,
+         mode = excluded.mode`,
+      [slot.id, slot.market, slot.startsAt, slot.endsAt, slot.panel, slot.mode],
+    );
+  }
 }
 
 export async function resetDemo(actor = "TA Ops"): Promise<{ ok: true }> {

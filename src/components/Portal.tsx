@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { handleOfflineRequest, offlineSnapshot, loadOfflineState } from "@/lib/offline-demo";
+import { safeFetch } from "@/lib/safe-fetch";
 import { AuditIncidentRow, localEventToIncident, sheetEventToIncident } from "./AuditIncidentRow";
 import { BotsConsole } from "./BotsConsole";
 import { ProcessFlow, type ProcessFlowData } from "./ProcessFlow";
@@ -113,13 +115,49 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: "console", label: "Team Bots Console" },
 ];
 
+let offlineMode = false;
+
 async function api<T>(path: string, init?: RequestInit): Promise<{ status: number; data: T }> {
-  const response = await fetch(path, {
-    ...init,
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
-  });
-  const data = (await response.json()) as T;
-  return { status: response.status, data };
+  const forced = typeof window !== "undefined" && window.localStorage.getItem("hsbc-ta-ops-force-offline") === "1";
+  if (!offlineMode && !forced) {
+    const response = await safeFetch<T>(path, init);
+    if (!response.unavailable) {
+      offlineMode = false;
+      return { status: response.status, data: response.data };
+    }
+  }
+  offlineMode = true;
+  const fallback = await handleOfflineRequest(path, init);
+  return { status: fallback.status, data: fallback.data as T };
+}
+
+function applyOfflineSnapshot(
+  setters: {
+    setKpis: (value: { openTasks: number; blindScreened: number; pendingHumanApproval: number; auditIntegrity: string }) => void;
+    setTasks: (value: never[]) => void;
+    setCandidates: (value: never[]) => void;
+    setEnterprise: (value: never) => void;
+    setDrafts: (value: never[]) => void;
+    setSlots: (value: never[]) => void;
+    setEvents: (value: never[]) => void;
+    setChainValid: (value: boolean) => void;
+    setMetrics: (value: never) => void;
+    setBypasses: (value: never[]) => void;
+    setLedger: (value: never[]) => void;
+  },
+) {
+  const snapshot = offlineSnapshot(loadOfflineState());
+  setters.setKpis(snapshot.backlog.kpis);
+  setters.setTasks(snapshot.backlog.tasks as never[]);
+  setters.setCandidates(snapshot.backlog.candidates as never[]);
+  setters.setEnterprise(snapshot.backlog.enterprise as never);
+  setters.setDrafts(snapshot.drafts.drafts as never[]);
+  setters.setSlots(snapshot.slots.slots as never[]);
+  setters.setEvents(snapshot.audit.events as never[]);
+  setters.setChainValid(true);
+  setters.setMetrics(snapshot.governance.metrics as never);
+  setters.setBypasses(snapshot.governance.bypasses as never[]);
+  setters.setLedger(snapshot.governance.ledger as never[]);
 }
 
 function pillClass(status: string): string {
@@ -205,6 +243,7 @@ export function Portal() {
   const [ledger, setLedger] = useState<LedgerRow[]>([]);
   const [ledgerFilter, setLedgerFilter] = useState<"ALL" | "CANONICAL" | "DEVIATION">("ALL");
   const [selectedSlot, setSelectedSlot] = useState<Record<string, string>>({});
+  const [offline, setOffline] = useState(false);
 
   const refresh = useCallback(async () => {
     const [backlog, draftRes, slotRes, auditRes, govRes] = await Promise.all([
@@ -214,25 +253,62 @@ export function Portal() {
       api<{ events: AuditEvent[]; verification: { valid: boolean } }>("/api/audit"),
       api<{ metrics: typeof metrics; bypasses: Bypass[]; ledger: LedgerRow[] }>("/api/governance/metrics"),
     ]);
+    if (!backlog.data?.kpis || !Array.isArray(backlog.data.candidates) || !Array.isArray(draftRes.data?.drafts)) {
+      offlineMode = true;
+      setOffline(true);
+      applyOfflineSnapshot({
+        setKpis,
+        setTasks: setTasks as never,
+        setCandidates: setCandidates as never,
+        setEnterprise: setEnterprise as never,
+        setDrafts: setDrafts as never,
+        setSlots: setSlots as never,
+        setEvents: setEvents as never,
+        setChainValid,
+        setMetrics: setMetrics as never,
+        setBypasses: setBypasses as never,
+        setLedger: setLedger as never,
+      });
+      setLoading(false);
+      return;
+    }
+    setOffline(offlineMode);
     setKpis(backlog.data.kpis);
-    setTasks(backlog.data.tasks);
+    setTasks(backlog.data.tasks ?? []);
     setCandidates(backlog.data.candidates);
     setEnterprise(backlog.data.enterprise);
     setDrafts(draftRes.data.drafts);
-    setSlots(slotRes.data.slots);
-    setEvents(auditRes.data.events);
-    setChainValid(auditRes.data.verification.valid);
-    setMetrics(govRes.data.metrics);
-    setBypasses(govRes.data.bypasses);
+    setSlots(slotRes.data.slots ?? []);
+    setEvents(auditRes.data.events ?? []);
+    setChainValid(auditRes.data.verification?.valid ?? true);
+    setMetrics(govRes.data.metrics ?? metrics);
+    setBypasses(govRes.data.bypasses ?? []);
     setLedger(govRes.data.ledger ?? []);
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    refresh().catch((error: unknown) => {
-      setNotice({ tone: "bad", text: error instanceof Error ? error.message : "Failed to load portal state" });
+    refresh().catch(() => {
+      offlineMode = true;
+      setOffline(true);
       setLoading(false);
     });
+  }, [refresh]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      safeFetch<{ kpis?: unknown }>("/api/backlog")
+        .then((response) => {
+          if (!response.unavailable && response.ok) {
+            offlineMode = false;
+            window.localStorage.removeItem("hsbc-ta-ops-force-offline");
+            setOffline(false);
+            refresh().catch(() => undefined);
+          }
+        })
+        .catch(() => undefined);
+    }, 20000);
+    return () => window.clearInterval(timer);
   }, [refresh]);
 
   const syncAuditSheet = useCallback(async () => {
@@ -302,6 +378,7 @@ export function Portal() {
               Open Team Bots Console
             </button>
             <div className="badge">100% Simulated Demo Data · Zero Real PII</div>
+            {offline ? <div className="badge offline-badge">Offline mode · local data</div> : null}
           </div>
         </div>
       </header>
@@ -1011,6 +1088,16 @@ export function Portal() {
                     className="btn"
                     disabled={busy !== null}
                     onClick={() => {
+                      if (offline) {
+                        const blob = new Blob([JSON.stringify(offlineSnapshot(loadOfflineState()).governance, null, 2)], { type: "application/json" });
+                        const url = URL.createObjectURL(blob);
+                        const link = document.createElement("a");
+                        link.href = url;
+                        link.download = "ta-ops-audit-report.json";
+                        link.click();
+                        URL.revokeObjectURL(url);
+                        return;
+                      }
                       window.location.href = "/api/governance/export?format=json";
                     }}
                   >
@@ -1020,6 +1107,16 @@ export function Portal() {
                     className="btn"
                     disabled={busy !== null}
                     onClick={() => {
+                      if (offline) {
+                        const blob = new Blob([JSON.stringify(offlineSnapshot(loadOfflineState()).governance, null, 2)], { type: "application/json" });
+                        const url = URL.createObjectURL(blob);
+                        const link = document.createElement("a");
+                        link.href = url;
+                        link.download = "ta-ops-audit-report.json";
+                        link.click();
+                        URL.revokeObjectURL(url);
+                        return;
+                      }
                       window.location.href = "/api/governance/export?format=csv";
                     }}
                   >

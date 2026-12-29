@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { handleOfflineRequest } from "@/lib/offline-demo";
+import { safeFetch } from "@/lib/safe-fetch";
 import { ProcessFlow, type ProcessFlowData } from "./ProcessFlow";
 import { RedactionPanel } from "./RedactionPanel";
 import { ScoreGauge } from "./ScoreGauge";
@@ -90,12 +92,21 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
     setBusy(true);
     try {
       if (hiringManager) {
-        const response = await fetch("/api/bots/bot2/coordinate", {
+        const live = await safeFetch<{
+          ok: boolean;
+          error?: string;
+          hiringManager?: { name: string; title: string };
+          calendar?: BotReply["visual"] extends { calendar?: infer C } ? C : never;
+          holds?: BotReply["visual"] extends { holds?: infer H } ? H : never;
+          drafts?: Array<{ id: string; kind: string; candidateId: string; status: string }>;
+        }>("/api/bots/bot2/coordinate", {
           method: "POST",
-          headers: { "content-type": "application/json" },
           body: JSON.stringify({ hiringManager }),
         });
-        const data = (await response.json()) as {
+        const response = live.unavailable
+          ? await handleOfflineRequest("/api/bots/bot2/coordinate", { method: "POST", body: JSON.stringify({ hiringManager }) })
+          : { status: live.status, data: live.data };
+        const data = response.data as {
           ok: boolean;
           error?: string;
           hiringManager?: { name: string; title: string };
@@ -104,13 +115,13 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
           drafts?: Array<{ id: string; kind: string; candidateId: string; status: string }>;
         };
         setReply({
-          ok: response.ok,
-          summary: response.ok
+          ok: response.status >= 200 && response.status < 300,
+          summary: response.status >= 200 && response.status < 300
             ? `Looked up ${data.hiringManager?.name}'s simulated calendar, placed 3 PROVISIONAL_HOLD slots, and created ${data.drafts?.length ?? 0} interview draft(s) for human approval. Nothing was sent.`
             : data.error ?? "Coordination failed",
           timestampCet: new Date().toLocaleString("en-GB", { timeZone: "Europe/Madrid" }) + " CET",
           evidence: [],
-          mutations: response.ok ? ["Calendar holds sealed", "Interview drafts queued for human approval"] : [],
+          mutations: response.status >= 200 && response.status < 300 ? ["Calendar holds sealed", "Interview drafts queued for human approval"] : [],
           readOnly: false,
           visual: {
             kind: "bot-2",
@@ -124,15 +135,27 @@ export function BotsConsole({ onMutated }: { onMutated: () => Promise<void> }) {
         await onMutated();
         return;
       }
-      const response = await fetch("/api/bots/command", {
+      const live = await safeFetch<BotReply>("/api/bots/command", {
         method: "POST",
-        headers: { "content-type": "application/json" },
         body: JSON.stringify({ botId, command: text }),
       });
-      const data = (await response.json()) as BotReply;
+      const response = live.unavailable
+        ? await handleOfflineRequest("/api/bots/command", { method: "POST", body: JSON.stringify({ botId, command: text }) })
+        : { status: live.status, data: live.data };
+      const data = response.data as BotReply;
       setReply({ ...data, status: response.status });
       setAwaitingManager(Boolean(data.needsHiringManager || data.visual?.needsHiringManager));
       await onMutated();
+    } catch {
+      setReply({
+        ok: false,
+        summary: "The live API is temporarily unavailable. Offline mode is using local demo data.",
+        timestampCet: new Date().toLocaleString("en-GB", { timeZone: "Europe/Madrid" }) + " CET",
+        evidence: ["Offline mode · local data"],
+        mutations: [],
+        readOnly: true,
+        status: 503,
+      });
     } finally {
       setBusy(false);
     }

@@ -510,6 +510,7 @@ button { cursor: pointer; }
 .manual-step h3 { margin: 0 0 4px; font-size: 16px; }
 .manual-step .pain { margin: 0; color: #9f1239; font-weight: 700; }
 .launch-cta { font-size: 15px; }
+.offline-badge { background: #f8fafc; color: #334155; border-color: #cbd5e1; }
 .sheet-sync { margin-bottom: 14px; }
 .live-sheet-row { border-color: #fecaca; background: #fff7f7; }
 .enterprise-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
