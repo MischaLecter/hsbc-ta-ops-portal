@@ -5,7 +5,13 @@ import { sql } from "./db";
 import { scoreProfile } from "./scoring";
 import { simulateFoundryAnonymize, type FoundryRedaction } from "./foundry";
 import { calendarFor, resolveHiringManager, type CalendarSlotView, type HiringManager } from "./hiring";
-import { fetchAuditSheet, type SheetCandidateStage } from "./audit-sheet";
+import {
+  complianceFromLiveDelta,
+  fetchAuditSheet,
+  liveCounterDelta,
+  sheetEventKey,
+  type SheetCandidateStage,
+} from "./audit-sheet";
 import { SEED_CANDIDATES, SEED_SLOTS } from "./seed-data";
 import type {
   AuditEvent,
@@ -198,6 +204,13 @@ export async function resetDemo(actor = "TA Ops"): Promise<{ ok: true }> {
   }
 
   await sql(`insert into demo_meta (key, value) values ('seeded_at', $1)`, [new Date().toISOString()]);
+  const sheet = await fetchAuditSheet();
+  await sql(`insert into demo_meta (key, value) values ('sheet_counter_baseline', $1)`, [
+    JSON.stringify({
+      resetAt: new Date().toISOString(),
+      keys: sheet.ok ? sheet.events.map((event) => sheetEventKey(event)) : [],
+    }),
+  ]);
   await appendAudit({
     actor,
     action: "DEMO_RESET",
@@ -707,24 +720,26 @@ export async function getGovernanceMetrics(): Promise<GovernanceMetrics> {
     (event) =>
       event.action === "BYPASS_REMEDIATED_TO_CANONICAL" || event.action === "OUTREACH_BYPASS_REMEDIATED",
   ).length;
-  const openBypass = bypasses.filter(
-    (row) => row.status === "NON_CANONICAL_BYPASS" || row.status === "OUTREACH_INTERCEPTED",
-  ).length;
-  const quarantinedCandidates = candidates.filter((row) => row.status === "NON_CANONICAL_BYPASS").length;
   const canonicalEvents = screening + drafts + events.filter((event) => event.action === "HUMAN_SIGNOFF_RECORDED").length;
   const sheet = await fetchAuditSheet();
-  const sheetBypasses = sheet.liveBypassCount;
-  const liveOpen = openBypass + quarantinedCandidates + sheetBypasses;
-  let compliance = ENTERPRISE_TOTALS.baselineCompliancePct;
-  if (liveOpen > 0) {
-    compliance = Math.max(
-      0,
-      Math.round(((ENTERPRISE_TOTALS.baselineCanonicalCases - liveOpen) / ENTERPRISE_TOTALS.activeCandidates) * 1000) / 10,
-    );
+  const baselineRows = await sql<{ value: string }>("select value from demo_meta where key = 'sheet_counter_baseline'");
+  let ignoredKeys: string[] = [];
+  if (baselineRows[0]?.value) {
+    try {
+      const parsed = JSON.parse(baselineRows[0].value) as { keys?: string[] };
+      ignoredKeys = Array.isArray(parsed.keys) ? parsed.keys : [];
+    } catch {
+      ignoredKeys = [];
+    }
   }
+  const liveDelta = liveCounterDelta(sheet.events, ignoredKeys);
+  const sheetBypasses = liveDelta.liveBypass;
+  const liveCanonical = liveDelta.liveCanonical;
+  const canonicalCases = Math.max(0, ENTERPRISE_TOTALS.baselineCanonicalCases + liveCanonical - sheetBypasses);
+  let compliance = complianceFromLiveDelta(liveCanonical, sheetBypasses);
   if (!chain.valid) compliance = 0;
   const departmentCompliance = DEPARTMENTS.map((department) => {
-    const liveForDept = department.id === "retail" ? liveOpen : 0;
+    const liveForDept = department.id === "retail" ? sheetBypasses : 0;
     const bypasses = department.baselineBypasses + liveForDept;
     const canonicalPct =
       liveForDept > 0
@@ -740,14 +755,16 @@ export async function getGovernanceMetrics(): Promise<GovernanceMetrics> {
   });
   return {
     canonicalPathCompliancePct: compliance,
+    canonicalCases,
     enterpriseCases: ENTERPRISE_TOTALS.activeCandidates,
     departmentCompliance,
-    nonCanonicalBypassAttempts: ENTERPRISE_TOTALS.baselineBypassCases + bypassAttempts + outreachAttempts + sheetBypasses,
+    nonCanonicalBypassAttempts: ENTERPRISE_TOTALS.baselineBypassCases + sheetBypasses,
     sheetSync: {
       ok: sheet.ok,
       fetchedAt: sheet.fetchedAt,
       fetchedAtCet: sheet.fetchedAtCet,
       liveBypassCount: sheetBypasses,
+      liveCanonicalCount: liveCanonical,
       error: sheet.error ?? null,
     },
     canonicalEvents,
@@ -768,7 +785,7 @@ export async function getGovernanceMetrics(): Promise<GovernanceMetrics> {
       deviations.byType["Off-Process CV Bypass"] = (deviations.byType["Off-Process CV Bypass"] ?? 0) + sheetBypasses;
       return deviations;
     })(),
-    processFlow: buildProcessFlow(events, bypasses, candidates, draftsRows, sheetBypasses),
+    processFlow: buildProcessFlow(events, bypasses, candidates, draftsRows, sheetBypasses, liveCanonical),
   };
 }
 
@@ -783,17 +800,17 @@ function buildProcessFlow(
   candidates: CandidateRecord[],
   drafts: DraftRecord[],
   sheetBypasses = 0,
+  liveCanonical = 0,
 ): ProcessFlow {
   const cvBypasses = bypasses.filter((row) => row.kind !== "DIRECT_OUTREACH_BYPASS");
   const outreach = bypasses.filter((row) => row.kind === "DIRECT_OUTREACH_BYPASS");
   const openCv = cvBypasses.filter((row) => row.status === "NON_CANONICAL_BYPASS").length;
-  const totalCases = ENTERPRISE_TOTALS.activeCandidates + openCv;
+  const totalCases = ENTERPRISE_TOTALS.activeCandidates;
   const outreachOpenIds = new Set(
     outreach.filter((row) => row.status === "OUTREACH_INTERCEPTED").map((row) => row.candidateId),
   );
   const canonicalCandidates = candidates.filter((row) => !outreachOpenIds.has(row.id));
-  const liveOpen = openCv + outreach.filter((row) => row.status === "OUTREACH_INTERCEPTED").length + sheetBypasses;
-  const enterpriseCanonical = Math.max(0, ENTERPRISE_TOTALS.baselineCanonicalCases - liveOpen);
+  const enterpriseCanonical = Math.max(0, ENTERPRISE_TOTALS.baselineCanonicalCases + liveCanonical - sheetBypasses);
   const screened = canonicalCandidates.filter((row) => row.score != null).length;
   const inApproval = drafts.filter((draft) => draft.status === "PENDING_HUMAN_APPROVAL").length;
   const interviewOrApproved = canonicalCandidates.filter((row) =>

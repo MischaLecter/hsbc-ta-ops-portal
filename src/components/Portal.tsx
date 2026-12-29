@@ -119,7 +119,7 @@ let offlineMode = false;
 
 async function api<T>(path: string, init?: RequestInit): Promise<{ status: number; data: T }> {
   const forced = typeof window !== "undefined" && window.localStorage.getItem("hsbc-ta-ops-force-offline") === "1";
-  if (!offlineMode && !forced) {
+  if (!forced) {
     const response = await safeFetch<T>(path, init);
     if (!response.unavailable) {
       offlineMode = false;
@@ -185,8 +185,9 @@ export function Portal() {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [chainValid, setChainValid] = useState(true);
   const [metrics, setMetrics] = useState({
-    canonicalPathCompliancePct: 100,
-    nonCanonicalBypassAttempts: 0,
+    canonicalPathCompliancePct: 96.2,
+    canonicalCases: 1366,
+    nonCanonicalBypassAttempts: 54,
     breakdown: {
       zeroPiiBlindScreening: 0,
       humanApprovalDrafts: 0,
@@ -205,7 +206,7 @@ export function Portal() {
     processFlow: null as ProcessFlowData | null,
     enterpriseCases: 1420,
     departmentCompliance: [] as Array<{ departmentId: string; department: string; canonicalPct: number; bypassCount: number; candidates: number }>,
-    sheetSync: { ok: false, fetchedAt: "", fetchedAtCet: "", liveBypassCount: 0, error: null as string | null },
+    sheetSync: { ok: false, fetchedAt: "", fetchedAtCet: "", liveBypassCount: 0, liveCanonicalCount: 0, error: null as string | null },
   });
   const [sheetEvents, setSheetEvents] = useState<Array<{
     timestampCet: string;
@@ -320,7 +321,13 @@ export function Portal() {
       liveBypassCount: number;
       error?: string;
     }>("/api/audit-sheet");
-    setSheetEvents(sheet.data.events ?? []);
+    const events = sheet.data.events ?? [];
+    setSheetEvents(events);
+    try {
+      window.localStorage.setItem("hsbc-ta-ops-sheet-events", JSON.stringify(events));
+    } catch {
+      // Keep the in-memory sheet rows if local storage is unavailable.
+    }
     await refresh();
   }, [refresh]);
 
@@ -344,7 +351,6 @@ export function Portal() {
   const openBypass = bypasses.find((row) => row.status === "NON_CANONICAL_BYPASS");
   const openOutreach = bypasses.find((row) => row.status === "OUTREACH_INTERCEPTED");
   const filteredLedger = ledger.filter((row) => ledgerFilter === "ALL" || row.path === ledgerFilter);
-
   async function run(label: string, work: () => Promise<void>) {
     setBusy(label);
     try {
@@ -961,8 +967,8 @@ export function Portal() {
                 <div>
                   <h2>Live Sheet Sync</h2>
                   <p className="muted">
-                    Governance KPIs start from the enterprise baseline of 1,420 cases, 54 historical bypasses, and 96.2% compliance,
-                    then add live Zero-PII Google Sheet rows.
+                    Governance KPIs stay on the enterprise baseline of 1,420 cases, 1,366 canonical cases, 54 historical bypasses, and 96.2% compliance.
+                    Only new live Google Sheet rows move those counters. Reset Demo returns them to the baseline.
                   </p>
                 </div>
                 <div className="row">
@@ -977,7 +983,7 @@ export function Portal() {
               </div>
               <p className="muted">
                 {metrics.sheetSync.ok
-                  ? `${metrics.sheetSync.liveBypassCount} live sheet bypass${metrics.sheetSync.liveBypassCount === 1 ? "" : "es"} added on top of the 54-bypass baseline.`
+                  ? `${metrics.sheetSync.liveCanonicalCount ?? 0} live canonical event${(metrics.sheetSync.liveCanonicalCount ?? 0) === 1 ? "" : "s"} and ${metrics.sheetSync.liveBypassCount} live sheet bypass${metrics.sheetSync.liveBypassCount === 1 ? "" : "es"} added on top of the baseline.`
                   : metrics.sheetSync.error ?? "Google Sheet is temporarily unreachable. Showing the enterprise baseline only."}
               </p>
             </section>
@@ -985,12 +991,12 @@ export function Portal() {
               <article className="kpi">
                 <div className="label">Canonical Path Compliance</div>
                 <div className="value">{metrics.canonicalPathCompliancePct.toFixed(1)}%</div>
-                <div className="hint">{metrics.enterpriseCases} EMEA cases · baseline 96.2% plus live demo delta</div>
+                <div className="hint">{metrics.canonicalCases ?? 1366} canonical cases · baseline 96.2% plus live sheet events</div>
               </article>
               <article className="kpi">
                 <div className="label">Non-Canonical / Bypass Attempts</div>
                 <div className="value">{metrics.nonCanonicalBypassAttempts}</div>
-                <div className="hint">54 historical bypasses plus live sheet and local demo attempts</div>
+                <div className="hint">54 historical bypasses plus live sheet bypasses only</div>
               </article>
               <article className="kpi">
                 <div className="label">SHA-256 Chain</div>
@@ -1305,7 +1311,7 @@ export function Portal() {
                         await api("/api/reset", { method: "POST", body: JSON.stringify({}) });
                         setNotice({
                           tone: "ok",
-                          text: "Demo reset: 4 spotlight tasks and local demo bypasses cleared. Live Google Sheet rows stay synced on top of the 96.2% baseline.",
+                          text: "Demo reset: headline counters are back to the 96.2% baseline. New live Google Sheet rows will move them again.",
                         });
                         setTab("backlog");
                       })

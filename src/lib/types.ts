@@ -173,6 +173,7 @@ export interface BacklogKpis {
 
 export interface GovernanceMetrics {
   canonicalPathCompliancePct: number;
+  canonicalCases: number;
   nonCanonicalBypassAttempts: number;
   canonicalEvents: number;
   blockedPolicyAttempts: number;
@@ -202,6 +203,7 @@ export interface GovernanceMetrics {
     fetchedAt: string;
     fetchedAtCet: string;
     liveBypassCount: number;
+    liveCanonicalCount: number;
     error: string | null;
   };
 }
